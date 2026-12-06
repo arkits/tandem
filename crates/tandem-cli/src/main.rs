@@ -10,7 +10,10 @@ use tandem_core::fakephone::FakePhone;
 use tandem_core::{Config, Core, Event, PairState};
 
 #[derive(Parser)]
-#[command(name = "tandem-cli", about = "Tandem — KDE Connect compatible client (CLI)")]
+#[command(
+    name = "tandem-cli",
+    about = "Tandem — KDE Connect compatible client (CLI)"
+)]
 struct Cli {
     /// Data directory (identity + paired devices). Defaults to the app's.
     #[arg(long, global = true)]
@@ -35,29 +38,66 @@ enum Cmd {
     /// Discover devices and list them.
     Devices,
     /// Request pairing and wait for the phone to accept.
-    Pair { device: String },
-    Unpair { device: String },
-    Ping { device: String, message: Option<String> },
+    Pair {
+        device: String,
+    },
+    Unpair {
+        device: String,
+    },
+    Ping {
+        device: String,
+        message: Option<String>,
+    },
     /// Make the phone ring.
-    Ring { device: String },
+    Ring {
+        device: String,
+    },
     /// List conversations.
-    Sms { device: String },
+    Sms {
+        device: String,
+    },
     /// Show messages in a thread.
-    Thread { device: String, thread_id: i64, #[arg(long, default_value_t = 30)] count: i64 },
+    Thread {
+        device: String,
+        thread_id: i64,
+        #[arg(long, default_value_t = 30)]
+        count: i64,
+    },
     /// Send an SMS.
-    Send { device: String, to: String, text: String },
+    Send {
+        device: String,
+        to: String,
+        text: String,
+    },
     /// List phone notifications.
-    Notifications { device: String },
+    Notifications {
+        device: String,
+    },
     /// Send files to the device.
-    SendFile { device: String, #[arg(required = true)] files: Vec<std::path::PathBuf> },
+    SendFile {
+        device: String,
+        #[arg(required = true)]
+        files: Vec<std::path::PathBuf>,
+    },
     /// Share a link (opens on the phone).
-    ShareUrl { device: String, url: String },
+    ShareUrl {
+        device: String,
+        url: String,
+    },
     /// Put text on the device's clipboard.
-    Clipboard { device: String, text: String },
+    Clipboard {
+        device: String,
+        text: String,
+    },
     /// Show what is playing on the device, or send play-pause/next/previous/play/pause.
-    Media { device: String, action: Option<String> },
+    Media {
+        device: String,
+        action: Option<String>,
+    },
     /// Get SFTP details for browsing the phone's storage.
-    Browse { device: String },
+    Browse {
+        device: String,
+    },
     /// Run and print every event.
     Watch,
     /// Run a simulated phone (auto-accepts pairing). Discovery is off; connect with --peer.
@@ -72,11 +112,16 @@ enum Cmd {
 
 fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("TANDEM_LOG").unwrap_or_else(|_| "warn".into()))
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_env("TANDEM_LOG")
+                .unwrap_or_else(|_| "warn".into()),
+        )
         .with_writer(std::io::stderr)
         .init();
     let cli = Cli::parse();
-    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
     rt.block_on(run(cli))
 }
 
@@ -88,7 +133,11 @@ fn resolve(core: &Core, needle: &str) -> anyhow::Result<String> {
         .with_context(|| format!("no device matching {needle:?}; run `tandem-cli devices`"))
 }
 
-async fn drain_until(rx: &async_channel::Receiver<Event>, secs: u64, mut f: impl FnMut(&Event) -> bool) -> bool {
+async fn drain_until(
+    rx: &async_channel::Receiver<Event>,
+    secs: u64,
+    mut f: impl FnMut(&Event) -> bool,
+) -> bool {
     tokio::time::timeout(Duration::from_secs(secs), async {
         while let Ok(e) = rx.recv().await {
             if let Event::Log(l) = &e {
@@ -104,7 +153,12 @@ async fn drain_until(rx: &async_channel::Receiver<Event>, secs: u64, mut f: impl
     .unwrap_or(false)
 }
 
-async fn wait_reachable(core: &Core, rx: &async_channel::Receiver<Event>, needle: &str, secs: u64) -> anyhow::Result<String> {
+async fn wait_reachable(
+    core: &Core,
+    rx: &async_channel::Receiver<Event>,
+    needle: &str,
+    secs: u64,
+) -> anyhow::Result<String> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(secs);
     loop {
         if let Ok(id) = resolve(core, needle) {
@@ -121,7 +175,11 @@ async fn wait_reachable(core: &Core, rx: &async_channel::Receiver<Event>, needle
 
 fn fmt_time(ms: i64) -> String {
     chrono::DateTime::from_timestamp_millis(ms)
-        .map(|d| d.with_timezone(&chrono::Local).format("%b %d %H:%M").to_string())
+        .map(|d| {
+            d.with_timezone(&chrono::Local)
+                .format("%b %d %H:%M")
+                .to_string()
+        })
         .unwrap_or_default()
 }
 
@@ -129,7 +187,11 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
     if let Cmd::FakePhone { port, chatty } = cli.cmd {
         return fake_phone(port, chatty).await;
     }
-    let data_dir = cli.data_dir.clone().or_else(Config::default_data_dir).context("no data dir")?;
+    let data_dir = cli
+        .data_dir
+        .clone()
+        .or_else(Config::default_data_dir)
+        .context("no data dir")?;
     let (core, rx) = Core::start(Config {
         data_dir: Some(data_dir),
         enable_udp: !cli.no_discovery,
@@ -155,27 +217,40 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                     PairState::Requested => "pair requested",
                     PairState::RequestedByPeer => "wants to pair",
                 };
-                let batt = d.battery.as_ref().map(|b| format!(" {}%{}", b.charge, if b.charging { "+" } else { "" })).unwrap_or_default();
+                let batt = d
+                    .battery
+                    .as_ref()
+                    .map(|b| format!(" {}%{}", b.charge, if b.charging { "+" } else { "" }))
+                    .unwrap_or_default();
                 println!(
                     "{:<34} {:<24} {:<8} {:<14} {}{}",
                     d.id,
                     d.name,
                     d.device_type,
                     state,
-                    if d.reachable { d.address.clone().unwrap_or_default() } else { "offline".into() },
+                    if d.reachable {
+                        d.address.clone().unwrap_or_default()
+                    } else {
+                        "offline".into()
+                    },
                     batt
                 );
             }
         }
         Cmd::Pair { device } => {
             let id = wait_reachable(&core, &rx, &device, wait).await?;
-            if core.device(&id).is_some_and(|d| d.pair_state == PairState::Paired) {
+            if core
+                .device(&id)
+                .is_some_and(|d| d.pair_state == PairState::Paired)
+            {
                 println!("already paired");
                 return Ok(());
             }
             core.request_pair(&id);
             if let Some(k) = core.device(&id).and_then(|d| d.verification_key) {
-                println!("Pair request sent. Verification code: {k}\nAccept it on the phone (30s)...");
+                println!(
+                    "Pair request sent. Verification code: {k}\nAccept it on the phone (30s)..."
+                );
             }
             let mut result = None;
             drain_until(&rx, 35, |e| match e {
@@ -226,7 +301,9 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                     break;
                 }
                 last = n;
-                if n == 0 && !drain_until(&rx, wait, |e| matches!(e, Event::SmsChanged { .. })).await {
+                if n == 0
+                    && !drain_until(&rx, wait, |e| matches!(e, Event::SmsChanged { .. })).await
+                {
                     break;
                 }
             }
@@ -242,16 +319,32 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                     body
                 );
             }
-            println!("{} conversations, {} contacts", core.conversations(&id).len(), core.contacts(&id).len());
+            println!(
+                "{} conversations, {} contacts",
+                core.conversations(&id).len(),
+                core.contacts(&id).len()
+            );
         }
-        Cmd::Thread { device, thread_id, count } => {
+        Cmd::Thread {
+            device,
+            thread_id,
+            count,
+        } => {
             let id = wait_reachable(&core, &rx, &device, wait).await?;
             core.request_thread(&id, thread_id, None, count);
             drain_until(&rx, wait, |e| matches!(e, Event::SmsChanged { thread_ids, .. } if thread_ids.contains(&thread_id))).await;
             drain_until(&rx, 1, |_| false).await;
             for m in core.thread(&id, thread_id) {
-                let who = if m.is_outgoing() { "You".to_string() } else { core.contact_name(&id, m.addresses.first().map(String::as_str).unwrap_or("?")) };
-                let att = if m.attachments.is_empty() { String::new() } else { format!(" [{} attachment(s)]", m.attachments.len()) };
+                let who = if m.is_outgoing() {
+                    "You".to_string()
+                } else {
+                    core.contact_name(&id, m.addresses.first().map(String::as_str).unwrap_or("?"))
+                };
+                let att = if m.attachments.is_empty() {
+                    String::new()
+                } else {
+                    format!(" [{} attachment(s)]", m.attachments.len())
+                };
                 println!("{} {:>20}: {}{}", fmt_time(m.date), who, m.body, att);
             }
         }
@@ -271,7 +364,11 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                     n.id.chars().take(16).collect::<String>(),
                     n.title,
                     n.text.replace('\n', " "),
-                    if n.reply_id.is_some() { " (replyable)" } else { "" }
+                    if n.reply_id.is_some() {
+                        " (replyable)"
+                    } else {
+                        ""
+                    }
                 );
             }
         }
@@ -327,14 +424,22 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                     "previous" | "prev" => tandem_core::MediaAction::Previous,
                     other => anyhow::bail!("unknown action {other}"),
                 };
-                let p = players.first().ok_or_else(|| anyhow::anyhow!("no media players on the device"))?;
+                let p = players
+                    .first()
+                    .ok_or_else(|| anyhow::anyhow!("no media players on the device"))?;
                 core.media_control(&id, &p.name, action);
                 tokio::time::sleep(Duration::from_millis(300)).await;
             } else if players.is_empty() {
                 println!("nothing playing");
             }
             for p in core.media_players(&id) {
-                println!("{}: {} — {} [{}]", p.name, p.artist, p.title, if p.playing { "playing" } else { "paused" });
+                println!(
+                    "{}: {} — {} [{}]",
+                    p.name,
+                    p.artist,
+                    p.title,
+                    if p.playing { "playing" } else { "paused" }
+                );
             }
         }
         Cmd::Browse { device } => {
@@ -351,7 +456,10 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             .await;
             match out {
                 Some(Ok(i)) => {
-                    println!("sftp://{}@{}:{}{}  password: {}", i.user, i.ip, i.port, i.path, i.password);
+                    println!(
+                        "sftp://{}@{}:{}{}  password: {}",
+                        i.user, i.ip, i.port, i.path, i.password
+                    );
                     for (path, name) in i.roots {
                         println!("  {name}: {path}");
                     }
@@ -361,10 +469,18 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             }
         }
         Cmd::Watch => {
-            println!("watching as {} ({}) on port {}", core.identity().name, core.identity().device_id, core.tcp_port());
+            println!(
+                "watching as {} ({}) on port {}",
+                core.identity().name,
+                core.identity().device_id,
+                core.tcp_port()
+            );
             while let Ok(e) = rx.recv().await {
                 match e {
-                    Event::PairRequested { device_id, verification_key } => {
+                    Event::PairRequested {
+                        device_id,
+                        verification_key,
+                    } => {
                         println!("pair request from {device_id}, code {verification_key} — auto-rejecting in watch mode");
                     }
                     other => println!("{other:?}"),
@@ -383,8 +499,15 @@ async fn fake_phone(port: u16, chatty: Option<u64>) -> anyhow::Result<()> {
     cfg.enable_udp = false;
     cfg.tcp_ports = (port, port);
     let (core, rx) = Core::start(cfg)?;
-    println!("Fake phone {} listening on 127.0.0.1:{}", core.identity().device_id, core.tcp_port());
-    println!("Run the app with TANDEM_PEER=127.0.0.1:{} to connect.", core.tcp_port());
+    println!(
+        "Fake phone {} listening on 127.0.0.1:{}",
+        core.identity().device_id,
+        core.tcp_port()
+    );
+    println!(
+        "Run the app with TANDEM_PEER=127.0.0.1:{} to connect.",
+        core.tcp_port()
+    );
     let mut peers: Vec<String> = Vec::new();
     let mut tick = tokio::time::interval(Duration::from_secs(chatty.unwrap_or(3600)));
     tick.tick().await;

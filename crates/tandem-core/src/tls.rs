@@ -10,7 +10,9 @@ use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, Server
 use rustls::crypto::{verify_tls12_signature, verify_tls13_signature, CryptoProvider};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
 use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
-use rustls::{ClientConfig, DigitallySignedStruct, DistinguishedName, ServerConfig, SignatureScheme};
+use rustls::{
+    ClientConfig, DigitallySignedStruct, DistinguishedName, ServerConfig, SignatureScheme,
+};
 use sha2::{Digest, Sha256};
 
 use crate::identity::Identity;
@@ -30,7 +32,12 @@ impl AcceptAny {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        verify_tls12_signature(message, cert, dss, &self.0.signature_verification_algorithms)
+        verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
     }
     fn tls13(
         &self,
@@ -38,7 +45,12 @@ impl AcceptAny {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        verify_tls13_signature(message, cert, dss, &self.0.signature_verification_algorithms)
+        verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
     }
     fn schemes(&self) -> Vec<SignatureScheme> {
         self.0.signature_verification_algorithms.supported_schemes()
@@ -162,7 +174,11 @@ pub fn cert_spki(der: &[u8]) -> anyhow::Result<Vec<u8>> {
 }
 
 /// The 8-character code both devices show while pairing.
-pub fn verification_key(our_cert: &[u8], their_cert: &[u8], timestamp: i64) -> anyhow::Result<String> {
+pub fn verification_key(
+    our_cert: &[u8],
+    their_cert: &[u8],
+    timestamp: i64,
+) -> anyhow::Result<String> {
     let mut a = cert_spki(our_cert)?;
     let mut b = cert_spki(their_cert)?;
     if a < b {

@@ -55,11 +55,15 @@ impl Core {
     /// Handle plugin packets. Returns false for packet types it doesn't know.
     pub(super) fn handle_plugin(&self, device_id: &str, addr: SocketAddr, p: &Packet) -> bool {
         match p.kind.as_str() {
-            "kdeconnect.clipboard" | "kdeconnect.clipboard.connect" => self.on_clipboard(device_id, p),
+            "kdeconnect.clipboard" | "kdeconnect.clipboard.connect" => {
+                self.on_clipboard(device_id, p)
+            }
             "kdeconnect.share.request" => self.on_share(device_id, addr, p),
             "kdeconnect.share.request.update" => {}
             "kdeconnect.telephony" => self.on_telephony(device_id, p),
-            "kdeconnect.findmyphone.request" => self.emit(Event::FindMyDevice { device_id: device_id.into() }),
+            "kdeconnect.findmyphone.request" => self.emit(Event::FindMyDevice {
+                device_id: device_id.into(),
+            }),
             "kdeconnect.mpris" => self.on_mpris(device_id, addr, p),
             "kdeconnect.mpris.request" => self.on_mpris_request(device_id, p),
             "kdeconnect.systemvolume.request" => self.on_volume_request(device_id, p),
@@ -74,7 +78,9 @@ impl Core {
 
     /// Plugin work when a paired device connects.
     pub(super) fn plugins_connected(&self, device_id: &str) {
-        let Some(d) = self.device(device_id) else { return };
+        let Some(d) = self.device(device_id) else {
+            return;
+        };
         {
             let mut ps = self.inner.plugins.lock();
             ps.players.remove(device_id);
@@ -89,17 +95,29 @@ impl Core {
                 (ps.clipboard.clone(), ps.clipboard_ts)
             };
             if let Some(text) = text {
-                self.send(device_id, "kdeconnect.clipboard.connect", json!({ "content": text, "timestamp": ts }));
+                self.send(
+                    device_id,
+                    "kdeconnect.clipboard.connect",
+                    json!({ "content": text, "timestamp": ts }),
+                );
             }
         }
         if d.sends("kdeconnect.mpris") {
-            self.send(device_id, "kdeconnect.mpris.request", json!({ "requestPlayerList": true }));
+            self.send(
+                device_id,
+                "kdeconnect.mpris.request",
+                json!({ "requestPlayerList": true }),
+            );
         }
         if d.accepts("kdeconnect.runcommand") {
             self.send_command_list(device_id);
         }
         if d.accepts("kdeconnect.mousepad.keyboardstate") {
-            self.send(device_id, "kdeconnect.mousepad.keyboardstate", json!({ "state": true }));
+            self.send(
+                device_id,
+                "kdeconnect.mousepad.keyboardstate",
+                json!({ "state": true }),
+            );
         }
         self.push_battery(device_id);
     }
@@ -138,7 +156,9 @@ impl Core {
     // ---------------------------------------------------------------- clipboard
 
     fn on_clipboard(&self, device_id: &str, p: &Packet) {
-        let Some(text) = p.string("content") else { return };
+        let Some(text) = p.string("content") else {
+            return;
+        };
         if text.is_empty() {
             return;
         }
@@ -157,12 +177,19 @@ impl Core {
         }
         let desktop = self.inner.desktop.clone();
         let t = text.clone();
-        self.inner.rt.spawn_blocking(move || desktop.set_clipboard(&t));
-        self.emit(Event::ClipboardReceived { device_id: device_id.into(), text });
+        self.inner
+            .rt
+            .spawn_blocking(move || desktop.set_clipboard(&t));
+        self.emit(Event::ClipboardReceived {
+            device_id: device_id.into(),
+            text,
+        });
     }
 
     fn poll_clipboard(&self) {
-        let Some(text) = self.inner.desktop.clipboard() else { return };
+        let Some(text) = self.inner.desktop.clipboard() else {
+            return;
+        };
         if text.is_empty() {
             return;
         }
@@ -197,18 +224,28 @@ impl Core {
             ps.clipboard = Some(text.to_string());
             ps.clipboard_ts = now_ms();
         }
-        self.send(device_id, "kdeconnect.clipboard", json!({ "content": text }))
+        self.send(
+            device_id,
+            "kdeconnect.clipboard",
+            json!({ "content": text }),
+        )
     }
 
     // ---------------------------------------------------------------- share
 
     fn on_share(&self, device_id: &str, addr: SocketAddr, p: &Packet) {
         if let Some(url) = p.string("url") {
-            self.emit(Event::ShareReceived { device_id: device_id.into(), shared: Shared::Url(url) });
+            self.emit(Event::ShareReceived {
+                device_id: device_id.into(),
+                shared: Shared::Url(url),
+            });
             return;
         }
         if let Some(text) = p.string("text") {
-            self.emit(Event::ShareReceived { device_id: device_id.into(), shared: Shared::Text(text) });
+            self.emit(Event::ShareReceived {
+                device_id: device_id.into(),
+                shared: Shared::Text(text),
+            });
             return;
         }
         let (Some(port), Some(size)) = (p.payload_port(), p.payload_size) else {
@@ -227,9 +264,13 @@ impl Core {
                 let dest = unique_path(&dir, &name);
                 let part = dest.with_file_name(format!(
                     ".{}.part",
-                    dest.file_name().and_then(|n| n.to_str()).unwrap_or("download")
+                    dest.file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("download")
                 ));
-                let r = core.download_to_file(addr.ip(), port, size, &part, t.id).await;
+                let r = core
+                    .download_to_file(addr.ip(), port, size, &part, t.id)
+                    .await;
                 if let Err(e) = r {
                     let _ = tokio::fs::remove_file(&part).await;
                     return Err(e);
@@ -237,7 +278,8 @@ impl Core {
                 tokio::fs::rename(&part, &dest).await?;
                 if let Some(ms) = modified {
                     if let Ok(f) = std::fs::File::options().write(true).open(&dest) {
-                        let _ = f.set_modified(std::time::UNIX_EPOCH + Duration::from_millis(ms as u64));
+                        let _ = f
+                            .set_modified(std::time::UNIX_EPOCH + Duration::from_millis(ms as u64));
                     }
                 }
                 anyhow::Ok(dest)
@@ -249,7 +291,10 @@ impl Core {
                     t.state = TransferState::Finished;
                     t.path = Some(path.clone());
                     core.update_transfer(t);
-                    core.emit(Event::ShareReceived { device_id, shared: Shared::File { path } });
+                    core.emit(Event::ShareReceived {
+                        device_id,
+                        shared: Shared::File { path },
+                    });
                 }
                 Err(e) => {
                     t.state = TransferState::Failed(format!("{e:#}"));
@@ -266,7 +311,13 @@ impl Core {
         }
         directories::UserDirs::new()
             .and_then(|u| u.download_dir().map(Path::to_path_buf))
-            .or_else(|| self.inner.config.data_dir.as_ref().map(|d| d.join("Downloads")))
+            .or_else(|| {
+                self.inner
+                    .config
+                    .data_dir
+                    .as_ref()
+                    .map(|d| d.join("Downloads"))
+            })
             .unwrap_or_else(std::env::temp_dir)
     }
 
@@ -297,7 +348,11 @@ impl Core {
         let count = files.len();
         self.inner.rt.spawn(async move {
             for (path, size) in files {
-                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("file")
+                    .to_string();
                 let mut t = core.new_transfer(&device_id, &name, false, size);
                 t.path = Some(path.clone());
                 let modified = std::fs::metadata(&path)
@@ -332,7 +387,11 @@ impl Core {
     }
 
     pub fn share_text(&self, device_id: &str, text: &str) -> bool {
-        self.send(device_id, "kdeconnect.share.request", json!({ "text": text }))
+        self.send(
+            device_id,
+            "kdeconnect.share.request",
+            json!({ "text": text }),
+        )
     }
 
     /// Recent transfers, newest first.
@@ -344,7 +403,11 @@ impl Core {
 
     /// Forget finished and failed transfers.
     pub fn clear_transfers(&self) {
-        self.inner.plugins.lock().transfers.retain(|t| t.state == TransferState::Running);
+        self.inner
+            .plugins
+            .lock()
+            .transfers
+            .retain(|t| t.state == TransferState::Running);
     }
 
     fn new_transfer(&self, device_id: &str, name: &str, incoming: bool, total: u64) -> Transfer {
@@ -389,11 +452,19 @@ impl Core {
     }
 
     /// Stream a payload into a file, reporting progress.
-    async fn download_to_file(&self, ip: IpAddr, port: u16, size: i64, dest: &Path, transfer: u64) -> anyhow::Result<()> {
+    async fn download_to_file(
+        &self,
+        ip: IpAddr,
+        port: u16,
+        size: i64,
+        dest: &Path,
+        transfer: u64,
+    ) -> anyhow::Result<()> {
         if !(0..=MAX_FILE_BYTES).contains(&size) {
             bail!("file size {size} out of range");
         }
-        let tcp = tokio::time::timeout(Duration::from_secs(10), TcpStream::connect((ip, port))).await??;
+        let tcp =
+            tokio::time::timeout(Duration::from_secs(10), TcpStream::connect((ip, port))).await??;
         let connector = TlsConnector::from(self.inner.client_tls.clone());
         let mut tls = connector
             .connect(rustls::pki_types::ServerName::IpAddress(ip.into()), tcp)
@@ -404,7 +475,8 @@ impl Core {
         let mut last = Instant::now();
         while done < size as u64 {
             let want = buf.len().min((size as u64 - done) as usize);
-            let n = tokio::time::timeout(Duration::from_secs(60), tls.read(&mut buf[..want])).await??;
+            let n =
+                tokio::time::timeout(Duration::from_secs(60), tls.read(&mut buf[..want])).await??;
             if n == 0 {
                 bail!("connection closed after {done} of {size} bytes");
             }
@@ -420,7 +492,14 @@ impl Core {
     }
 
     /// Offer a file as a packet payload and stream it to whoever connects.
-    async fn serve_file(&self, device_id: &str, mut p: Packet, path: &Path, size: u64, transfer: u64) -> anyhow::Result<()> {
+    async fn serve_file(
+        &self,
+        device_id: &str,
+        mut p: Packet,
+        path: &Path,
+        size: u64,
+        transfer: u64,
+    ) -> anyhow::Result<()> {
         let listener = bind_payload_listener()?;
         let port = listener.local_addr()?.port();
         p.payload_size = Some(size as i64);
@@ -474,14 +553,29 @@ impl Core {
         let name = p
             .string("contactName")
             .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| if number.is_empty() { "Unknown caller".into() } else { self.contact_name(device_id, &number) });
+            .unwrap_or_else(|| {
+                if number.is_empty() {
+                    "Unknown caller".into()
+                } else {
+                    self.contact_name(device_id, &number)
+                }
+            });
         let photo = p
             .str("phoneThumbnail")
             .filter(|s| !s.is_empty())
-            .and_then(|s| base64::engine::general_purpose::STANDARD.decode(s.trim()).ok())
+            .and_then(|s| {
+                base64::engine::general_purpose::STANDARD
+                    .decode(s.trim())
+                    .ok()
+            })
             .map(Arc::new)
             .or_else(|| self.contact_photo(device_id, &number));
-        let call = Call { state, number, name, photo };
+        let call = Call {
+            state,
+            number,
+            name,
+            photo,
+        };
         {
             let mut ps = self.inner.plugins.lock();
             match state {
@@ -493,7 +587,10 @@ impl Core {
                 }
             }
         }
-        self.emit(Event::Call { device_id: device_id.into(), call });
+        self.emit(Event::Call {
+            device_id: device_id.into(),
+            call,
+        });
     }
 
     /// The call currently ringing or in progress on a device.
@@ -516,19 +613,29 @@ impl Core {
             let mut ps = self.inner.plugins.lock();
             let players = ps.players.entry(device_id.to_string()).or_default();
             if let Some(list) = p.body.get("playerList").and_then(Value::as_array) {
-                let names: Vec<String> = list.iter().filter_map(|v| v.as_str().map(String::from)).collect();
+                let names: Vec<String> = list
+                    .iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect();
                 players.retain(|k, _| names.contains(k));
                 for n in names {
                     if !players.contains_key(&n) {
-                        players.insert(n.clone(), MediaPlayer { name: n.clone(), ..Default::default() });
+                        players.insert(
+                            n.clone(),
+                            MediaPlayer {
+                                name: n.clone(),
+                                ..Default::default()
+                            },
+                        );
                         want_now_playing.push(n);
                     }
                 }
             }
             if let Some(name) = p.string("player") {
-                let m = players
-                    .entry(name.clone())
-                    .or_insert_with(|| MediaPlayer { name: name.clone(), ..Default::default() });
+                let m = players.entry(name.clone()).or_insert_with(|| MediaPlayer {
+                    name: name.clone(),
+                    ..Default::default()
+                });
                 let b = &p.body;
                 let s = |k: &str| b.get(k).and_then(Value::as_str).map(String::from);
                 let i = |k: &str| b.get(k).and_then(value_to_i64);
@@ -611,7 +718,11 @@ impl Core {
                         let bytes = Arc::new(bytes);
                         let ok = {
                             let mut ps = core.inner.plugins.lock();
-                            match ps.players.get_mut(&device_id).and_then(|p| p.get_mut(&name)) {
+                            match ps
+                                .players
+                                .get_mut(&device_id)
+                                .and_then(|p| p.get_mut(&name))
+                            {
                                 Some(m) if m.art_url == url => {
                                     m.art = Some(bytes);
                                     true
@@ -627,7 +738,9 @@ impl Core {
                 }
             });
         }
-        self.emit(Event::MediaChanged { device_id: device_id.into() });
+        self.emit(Event::MediaChanged {
+            device_id: device_id.into(),
+        });
     }
 
     /// Media players on a phone, playing ones first.
@@ -656,7 +769,11 @@ impl Core {
         // Optimistic update so the UI responds before the phone confirms.
         {
             let mut ps = self.inner.plugins.lock();
-            if let Some(m) = ps.players.get_mut(device_id).and_then(|p| p.get_mut(player)) {
+            if let Some(m) = ps
+                .players
+                .get_mut(device_id)
+                .and_then(|p| p.get_mut(player))
+            {
                 match action {
                     MediaAction::Play => m.playing = true,
                     MediaAction::Pause | MediaAction::Stop => m.playing = false,
@@ -679,7 +796,11 @@ impl Core {
         self.inner.rt.spawn_blocking(move || {
             if p.bool("requestPlayerList").unwrap_or(false) {
                 let players = desktop.media_players();
-                core.inner.plugins.lock().mpris_subscribers.insert(device_id.clone());
+                core.inner
+                    .plugins
+                    .lock()
+                    .mpris_subscribers
+                    .insert(device_id.clone());
                 core.send(
                     &device_id,
                     "kdeconnect.mpris",
@@ -689,7 +810,9 @@ impl Core {
                     }),
                 );
             }
-            let Some(player) = p.string("player") else { return };
+            let Some(player) = p.string("player") else {
+                return;
+            };
             let mut acted = false;
             if let Some(a) = p.string("action").and_then(|a| MediaAction::from_name(&a)) {
                 desktop.media_control(&player, a);
@@ -707,11 +830,18 @@ impl Core {
                 desktop.media_control(&player, MediaAction::SetPosition(ms));
                 acted = true;
             }
-            if acted || p.bool("requestNowPlaying").unwrap_or(false) || p.bool("requestVolume").unwrap_or(false) {
+            if acted
+                || p.bool("requestNowPlaying").unwrap_or(false)
+                || p.bool("requestVolume").unwrap_or(false)
+            {
                 if acted {
                     std::thread::sleep(Duration::from_millis(150));
                 }
-                if let Some(m) = desktop.media_players().into_iter().find(|m| m.name == player) {
+                if let Some(m) = desktop
+                    .media_players()
+                    .into_iter()
+                    .find(|m| m.name == player)
+                {
                     core.send(&device_id, "kdeconnect.mpris", mpris_body(&m));
                 }
             }
@@ -723,13 +853,23 @@ impl Core {
             let ps = self.inner.plugins.lock();
             ps.mpris_subscribers.iter().cloned().collect()
         };
-        let live: Vec<String> = subs.into_iter().filter(|d| self.device(d).is_some_and(|d| d.reachable)).collect();
+        let live: Vec<String> = subs
+            .into_iter()
+            .filter(|d| self.device(d).is_some_and(|d| d.reachable))
+            .collect();
         if live.is_empty() {
             return;
         }
         let players = self.inner.desktop.media_players();
         for d in live {
-            let before = self.inner.plugins.lock().mpris_sent.get(&d).cloned().unwrap_or_default();
+            let before = self
+                .inner
+                .plugins
+                .lock()
+                .mpris_sent
+                .get(&d)
+                .cloned()
+                .unwrap_or_default();
             let names = |v: &[MediaPlayer]| v.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
             if names(&before) != names(&players) {
                 self.send(
@@ -750,7 +890,11 @@ impl Core {
                     self.send(&d, "kdeconnect.mpris", mpris_body(m));
                 }
             }
-            self.inner.plugins.lock().mpris_sent.insert(d, players.clone());
+            self.inner
+                .plugins
+                .lock()
+                .mpris_sent
+                .insert(d, players.clone());
         }
     }
 
@@ -802,7 +946,14 @@ impl Core {
     }
 
     fn poll_volume(&self) {
-        let subs: Vec<String> = self.inner.plugins.lock().volume_subscribers.iter().cloned().collect();
+        let subs: Vec<String> = self
+            .inner
+            .plugins
+            .lock()
+            .volume_subscribers
+            .iter()
+            .cloned()
+            .collect();
         for d in subs {
             if self.device(&d).is_some_and(|d| d.reachable) {
                 self.push_volume(&d, false);
@@ -811,8 +962,15 @@ impl Core {
     }
 
     fn push_volume(&self, device_id: &str, force: bool) {
-        let Some(v) = self.inner.desktop.volume() else { return };
-        let prev = self.inner.plugins.lock().volume_sent.insert(device_id.to_string(), v);
+        let Some(v) = self.inner.desktop.volume() else {
+            return;
+        };
+        let prev = self
+            .inner
+            .plugins
+            .lock()
+            .volume_sent
+            .insert(device_id.to_string(), v);
         if force || prev != Some(v) {
             self.send(
                 device_id,
@@ -841,7 +999,11 @@ impl Core {
     // ---------------------------------------------------------------- run command
 
     fn commands_path(&self) -> Option<PathBuf> {
-        self.inner.config.data_dir.as_ref().map(|d| d.join("commands.json"))
+        self.inner
+            .config
+            .data_dir
+            .as_ref()
+            .map(|d| d.join("commands.json"))
     }
 
     /// Commands the phone can run here, by key.
@@ -854,7 +1016,9 @@ impl Core {
 
     /// Replace the command list and tell connected phones.
     pub fn set_commands(&self, commands: &BTreeMap<String, Command>) -> anyhow::Result<()> {
-        let path = self.commands_path().ok_or_else(|| anyhow!("no data directory"))?;
+        let path = self
+            .commands_path()
+            .ok_or_else(|| anyhow!("no data directory"))?;
         std::fs::write(path, serde_json::to_vec_pretty(commands)?)?;
         for d in self.connected_paired() {
             if d.accepts("kdeconnect.runcommand") {
@@ -868,7 +1032,13 @@ impl Core {
     pub fn add_command(&self, name: &str, command: &str) -> anyhow::Result<String> {
         let mut all = self.commands();
         let key = uuid::Uuid::new_v4().simple().to_string();
-        all.insert(key.clone(), Command { name: name.into(), command: command.into() });
+        all.insert(
+            key.clone(),
+            Command {
+                name: name.into(),
+                command: command.into(),
+            },
+        );
         self.set_commands(&all)?;
         Ok(key)
     }
@@ -881,7 +1051,11 @@ impl Core {
 
     fn send_command_list(&self, device_id: &str) {
         let list = serde_json::to_string(&self.commands()).unwrap_or_else(|_| "{}".into());
-        self.send(device_id, "kdeconnect.runcommand", json!({ "commandList": list, "canAddCommand": false }));
+        self.send(
+            device_id,
+            "kdeconnect.runcommand",
+            json!({ "commandList": list, "canAddCommand": false }),
+        );
     }
 
     fn on_runcommand(&self, device_id: &str, p: &Packet) {
@@ -894,7 +1068,11 @@ impl Core {
             return;
         };
         self.log(format!("running command {:?}", cmd.name));
-        let shell = if cfg!(windows) { ("cmd", "/C") } else { ("/bin/sh", "-c") };
+        let shell = if cfg!(windows) {
+            ("cmd", "/C")
+        } else {
+            ("/bin/sh", "-c")
+        };
         match std::process::Command::new(shell.0)
             .args([shell.1, &cmd.command])
             .stdin(std::process::Stdio::null())
@@ -905,7 +1083,10 @@ impl Core {
             Ok(mut child) => {
                 // Reap it without blocking the link.
                 std::thread::spawn(move || child.wait());
-                self.emit(Event::CommandRun { device_id: device_id.into(), name: cmd.name });
+                self.emit(Event::CommandRun {
+                    device_id: device_id.into(),
+                    name: cmd.name,
+                });
             }
             Err(e) => self.log(format!("command {:?} failed: {e}", cmd.name)),
         }
@@ -915,14 +1096,21 @@ impl Core {
 
     /// Ask the phone to start its SFTP server. The answer arrives as `SftpReady`.
     pub fn browse_files(&self, device_id: &str) -> bool {
-        self.send(device_id, "kdeconnect.sftp.request", json!({ "startBrowsing": true }))
+        self.send(
+            device_id,
+            "kdeconnect.sftp.request",
+            json!({ "startBrowsing": true }),
+        )
     }
 
     fn on_sftp(&self, device_id: &str, p: &Packet) {
         let result = if let Some(err) = p.string("errorMessage") {
             Err(err)
         } else {
-            match (p.string("ip"), p.int("port").and_then(|v| u16::try_from(v).ok())) {
+            match (
+                p.string("ip"),
+                p.int("port").and_then(|v| u16::try_from(v).ok()),
+            ) {
                 (Some(ip), Some(port)) => {
                     let paths = p.string_list("multiPaths");
                     let names = p.string_list("pathNames");
@@ -935,25 +1123,42 @@ impl Core {
                         roots: paths
                             .iter()
                             .enumerate()
-                            .map(|(i, path)| (path.clone(), names.get(i).cloned().unwrap_or_else(|| path.clone())))
+                            .map(|(i, path)| {
+                                (
+                                    path.clone(),
+                                    names.get(i).cloned().unwrap_or_else(|| path.clone()),
+                                )
+                            })
                             .collect(),
                     })
                 }
                 _ => Err("The phone sent incomplete connection details.".into()),
             }
         };
-        self.emit(Event::SftpReady { device_id: device_id.into(), result });
+        self.emit(Event::SftpReady {
+            device_id: device_id.into(),
+            result,
+        });
     }
 
     // ---------------------------------------------------------------- battery (ours)
 
     fn push_battery(&self, device_id: &str) {
-        let accepts = self.device(device_id).is_some_and(|d| d.accepts("kdeconnect.battery"));
+        let accepts = self
+            .device(device_id)
+            .is_some_and(|d| d.accepts("kdeconnect.battery"));
         if !accepts {
             return;
         }
-        let Some(b) = self.inner.desktop.battery() else { return };
-        let prev = self.inner.plugins.lock().battery_sent.insert(device_id.to_string(), b.clone());
+        let Some(b) = self.inner.desktop.battery() else {
+            return;
+        };
+        let prev = self
+            .inner
+            .plugins
+            .lock()
+            .battery_sent
+            .insert(device_id.to_string(), b.clone());
         if prev.as_ref() != Some(&b) {
             let threshold = i64::from(b.charge <= 15 && !b.charging);
             self.send(
@@ -977,13 +1182,26 @@ impl Core {
     }
 
     /// Where a downloaded attachment lives, if it has been fetched before.
-    pub fn attachment_path(&self, device_id: &str, unique_identifier: &str, mime: &str) -> Option<PathBuf> {
-        let p = self.attachments_dir(device_id).join(attachment_file_name(unique_identifier, mime));
+    pub fn attachment_path(
+        &self,
+        device_id: &str,
+        unique_identifier: &str,
+        mime: &str,
+    ) -> Option<PathBuf> {
+        let p = self
+            .attachments_dir(device_id)
+            .join(attachment_file_name(unique_identifier, mime));
         p.exists().then_some(p)
     }
 
     /// Fetch a full-size MMS attachment. Emits `AttachmentReady` (right away if cached).
-    pub fn request_attachment(&self, device_id: &str, part_id: i64, unique_identifier: &str, mime: &str) -> bool {
+    pub fn request_attachment(
+        &self,
+        device_id: &str,
+        part_id: i64,
+        unique_identifier: &str,
+        mime: &str,
+    ) -> bool {
         if let Some(path) = self.attachment_path(device_id, unique_identifier, mime) {
             self.emit(Event::AttachmentReady {
                 device_id: device_id.into(),
@@ -1005,9 +1223,19 @@ impl Core {
     }
 
     fn on_attachment(&self, device_id: &str, addr: SocketAddr, p: &Packet) {
-        let Some(uid) = p.string("filename") else { return };
-        let (Some(port), Some(size)) = (p.payload_port(), p.payload_size) else { return };
-        let mime = self.inner.plugins.lock().attachment_mime.remove(&uid).unwrap_or_default();
+        let Some(uid) = p.string("filename") else {
+            return;
+        };
+        let (Some(port), Some(size)) = (p.payload_port(), p.payload_size) else {
+            return;
+        };
+        let mime = self
+            .inner
+            .plugins
+            .lock()
+            .attachment_mime
+            .remove(&uid)
+            .unwrap_or_default();
         let dir = self.attachments_dir(device_id);
         let dest = dir.join(attachment_file_name(&uid, &mime));
         let core = self.clone();
@@ -1021,14 +1249,25 @@ impl Core {
             }
             .await;
             match r {
-                Ok(()) => core.emit(Event::AttachmentReady { device_id, unique_identifier: uid, path: dest }),
+                Ok(()) => core.emit(Event::AttachmentReady {
+                    device_id,
+                    unique_identifier: uid,
+                    path: dest,
+                }),
                 Err(e) => core.log(format!("attachment download failed: {e:#}")),
             }
         });
     }
 
     /// Send an SMS/MMS with file attachments (always over KDE Connect).
-    pub fn send_mms(&self, device_id: &str, addresses: &[String], body: &str, files: &[PathBuf], sub_id: Option<i64>) -> anyhow::Result<()> {
+    pub fn send_mms(
+        &self,
+        device_id: &str,
+        addresses: &[String],
+        body: &str,
+        files: &[PathBuf],
+        sub_id: Option<i64>,
+    ) -> anyhow::Result<()> {
         let mut attachments = Vec::new();
         for f in files {
             let data = std::fs::read(f)?;
@@ -1081,11 +1320,20 @@ fn mpris_body(m: &MediaPlayer) -> Value {
 pub(crate) fn input_events(p: &Packet) -> Vec<InputEvent> {
     let f = |k: &str| p.body.get(k).and_then(Value::as_f64).unwrap_or(0.0);
     let b = |k: &str| p.bool(k).unwrap_or(false);
-    let mods = Modifiers { ctrl: b("ctrl"), alt: b("alt"), shift: b("shift"), meta: b("super") };
+    let mods = Modifiers {
+        ctrl: b("ctrl"),
+        alt: b("alt"),
+        shift: b("shift"),
+        meta: b("super"),
+    };
     let mut out = Vec::new();
     if let Some(key) = p.string("key").filter(|k| !k.is_empty()) {
         out.push(InputEvent::Text { text: key, mods });
-    } else if let Some(key) = p.int("specialKey").filter(|k| *k != 0).and_then(SpecialKey::from_code) {
+    } else if let Some(key) = p
+        .int("specialKey")
+        .filter(|k| *k != 0)
+        .and_then(SpecialKey::from_code)
+    {
         out.push(InputEvent::Key { key, mods });
     } else if b("singleclick") {
         out.push(InputEvent::Click(PointerButton::Left));
@@ -1106,7 +1354,11 @@ pub(crate) fn input_events(p: &Packet) -> Vec<InputEvent> {
     } else {
         let (dx, dy) = (f("dx"), f("dy"));
         if dx != 0.0 || dy != 0.0 {
-            out.push(if b("scroll") { InputEvent::Scroll { dx, dy } } else { InputEvent::Move { dx, dy } });
+            out.push(if b("scroll") {
+                InputEvent::Scroll { dx, dy }
+            } else {
+                InputEvent::Move { dx, dy }
+            });
         }
     }
     out
@@ -1130,7 +1382,11 @@ fn sanitize_file_name(name: &str) -> String {
         .map(|c| if c.is_control() || c == ':' { '_' } else { c })
         .collect();
     let clean = clean.trim().trim_start_matches('.').to_string();
-    if clean.is_empty() { "file".into() } else { clean }
+    if clean.is_empty() {
+        "file".into()
+    } else {
+        clean
+    }
 }
 
 /// `dir/name`, or `dir/name (2).ext` etc. if taken.
@@ -1175,7 +1431,12 @@ fn attachment_file_name(unique_identifier: &str, mime: &str) -> String {
 }
 
 fn mime_for(path: &Path) -> &'static str {
-    match path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
         Some("jpg" | "jpeg") => "image/jpeg",
         Some("png") => "image/png",
         Some("gif") => "image/gif",
@@ -1209,40 +1470,73 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(unique_path(dir.path(), "a.txt"), dir.path().join("a.txt"));
         std::fs::write(dir.path().join("a.txt"), "x").unwrap();
-        assert_eq!(unique_path(dir.path(), "a.txt"), dir.path().join("a (2).txt"));
+        assert_eq!(
+            unique_path(dir.path(), "a.txt"),
+            dir.path().join("a (2).txt")
+        );
         std::fs::write(dir.path().join("a (2).txt"), "x").unwrap();
-        assert_eq!(unique_path(dir.path(), "a.txt"), dir.path().join("a (3).txt"));
+        assert_eq!(
+            unique_path(dir.path(), "a.txt"),
+            dir.path().join("a (3).txt")
+        );
     }
 
     #[test]
     fn mousepad_packets() {
         let pk = |v: Value| Packet::new("kdeconnect.mousepad.request", v);
-        assert_eq!(input_events(&pk(json!({"dx": 3.5, "dy": -1.0}))), vec![InputEvent::Move { dx: 3.5, dy: -1.0 }]);
+        assert_eq!(
+            input_events(&pk(json!({"dx": 3.5, "dy": -1.0}))),
+            vec![InputEvent::Move { dx: 3.5, dy: -1.0 }]
+        );
         assert_eq!(
             input_events(&pk(json!({"dx": 0.0, "dy": 4.0, "scroll": true}))),
             vec![InputEvent::Scroll { dx: 0.0, dy: 4.0 }]
         );
-        assert_eq!(input_events(&pk(json!({"singleclick": true}))), vec![InputEvent::Click(PointerButton::Left)]);
-        assert_eq!(input_events(&pk(json!({"rightclick": true}))), vec![InputEvent::Click(PointerButton::Right)]);
+        assert_eq!(
+            input_events(&pk(json!({"singleclick": true}))),
+            vec![InputEvent::Click(PointerButton::Left)]
+        );
+        assert_eq!(
+            input_events(&pk(json!({"rightclick": true}))),
+            vec![InputEvent::Click(PointerButton::Right)]
+        );
         assert_eq!(
             input_events(&pk(json!({"key": "c", "ctrl": true}))),
-            vec![InputEvent::Text { text: "c".into(), mods: Modifiers { ctrl: true, ..Default::default() } }]
+            vec![InputEvent::Text {
+                text: "c".into(),
+                mods: Modifiers {
+                    ctrl: true,
+                    ..Default::default()
+                }
+            }]
         );
         assert_eq!(
             input_events(&pk(json!({"specialKey": 12}))),
-            vec![InputEvent::Key { key: SpecialKey::Return, mods: Modifiers::default() }]
+            vec![InputEvent::Key {
+                key: SpecialKey::Return,
+                mods: Modifiers::default()
+            }]
         );
         assert_eq!(
             input_events(&pk(json!({"specialKey": 21}))),
-            vec![InputEvent::Key { key: SpecialKey::F(1), mods: Modifiers::default() }]
+            vec![InputEvent::Key {
+                key: SpecialKey::F(1),
+                mods: Modifiers::default()
+            }]
         );
         assert!(input_events(&pk(json!({}))).is_empty());
     }
 
     #[test]
     fn attachment_names() {
-        assert_eq!(attachment_file_name("PART_123", "image/jpeg"), "PART_123.jpg");
-        assert_eq!(attachment_file_name("PART_123.png", "image/jpeg"), "PART_123.png");
+        assert_eq!(
+            attachment_file_name("PART_123", "image/jpeg"),
+            "PART_123.jpg"
+        );
+        assert_eq!(
+            attachment_file_name("PART_123.png", "image/jpeg"),
+            "PART_123.png"
+        );
         assert_eq!(attachment_file_name("x", "application/zip"), "x");
     }
 }

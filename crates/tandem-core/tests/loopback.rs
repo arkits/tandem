@@ -6,7 +6,10 @@ use std::time::Duration;
 use tandem_core::fakephone::FakePhone;
 use tandem_core::{Config, Core, Event, PairState};
 
-async fn wait_for<T>(rx: &async_channel::Receiver<Event>, mut f: impl FnMut(&Event) -> Option<T>) -> T {
+async fn wait_for<T>(
+    rx: &async_channel::Receiver<Event>,
+    mut f: impl FnMut(&Event) -> Option<T>,
+) -> T {
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let e = rx.recv().await.expect("event channel closed");
@@ -22,7 +25,10 @@ async fn wait_for<T>(rx: &async_channel::Receiver<Event>, mut f: impl FnMut(&Eve
 async fn poll(mut f: impl FnMut() -> bool) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     while !f() {
-        assert!(tokio::time::Instant::now() < deadline, "condition not met in time");
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "condition not met in time"
+        );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
@@ -51,7 +57,10 @@ async fn pair_and_sync() {
     let mac_id = mac.identity().device_id.clone();
 
     // Desktop discovers phone and connects (desktop is TCP client => TLS server).
-    mac.connect_to(SocketAddr::from(([127, 0, 0, 1], phone.tcp_port())), Some(phone_id.clone()));
+    mac.connect_to(
+        SocketAddr::from(([127, 0, 0, 1], phone.tcp_port())),
+        Some(phone_id.clone()),
+    );
     wait_for(&mrx, |e| match e {
         Event::DeviceChanged(d) if d.id == phone_id && d.reachable => Some(()),
         _ => None,
@@ -68,14 +77,20 @@ async fn pair_and_sync() {
     // Pair, with matching verification keys on both sides.
     mac.request_pair(&phone_id);
     let phone_key = wait_for(&prx, |e| match e {
-        Event::PairRequested { device_id, verification_key } if *device_id == mac_id => Some(verification_key.clone()),
+        Event::PairRequested {
+            device_id,
+            verification_key,
+        } if *device_id == mac_id => Some(verification_key.clone()),
         _ => None,
     })
     .await;
     let mac_key = mac.device(&phone_id).unwrap().verification_key.unwrap();
     assert_eq!(phone_key, mac_key);
     phone.accept_pair(&mac_id);
-    wait_for(&mrx, |e| matches!(e, Event::Paired { device_id } if *device_id == phone_id).then_some(())).await;
+    wait_for(&mrx, |e| {
+        matches!(e, Event::Paired { device_id } if *device_id == phone_id).then_some(())
+    })
+    .await;
 
     // Auto-sync: conversations + contacts arrive.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
@@ -84,7 +99,10 @@ async fn pair_and_sync() {
         if convs.len() == 5 && convs.iter().any(|c| c.display_name == "Maya Patel") {
             break;
         }
-        assert!(tokio::time::Instant::now() < deadline, "sync timed out: {convs:?}");
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "sync timed out: {convs:?}"
+        );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let convs = mac.conversations(&phone_id);
@@ -100,17 +118,30 @@ async fn pair_and_sync() {
 
     // Notifications with icon payloads.
     let n = wait_for(&mrx, |e| match e {
-        Event::NotificationPosted { notification, .. } if notification.icon.is_some() => Some(notification.clone()),
+        Event::NotificationPosted { notification, .. } if notification.icon.is_some() => {
+            Some(notification.clone())
+        }
         _ => None,
     })
     .await;
-    assert_eq!(n.icon.as_deref().map(|v| v.as_slice()), Some(tandem_core::fakephone::TINY_PNG));
+    assert_eq!(
+        n.icon.as_deref().map(|v| v.as_slice()),
+        Some(tandem_core::fakephone::TINY_PNG)
+    );
     assert!(n.reply_id.is_some());
 
     // Send an SMS; the phone echoes it back into the thread.
     mac.send_sms(&phone_id, &["+14155550102".into()], "See you Friday", None);
-    poll(|| mac.thread(&phone_id, 2).last().is_some_and(|m| m.body == "See you Friday")).await;
-    assert_eq!(mac.thread(&phone_id, 2).last().unwrap().body, "See you Friday");
+    poll(|| {
+        mac.thread(&phone_id, 2)
+            .last()
+            .is_some_and(|m| m.body == "See you Friday")
+    })
+    .await;
+    assert_eq!(
+        mac.thread(&phone_id, 2).last().unwrap().body,
+        "See you Friday"
+    );
 
     // Live incoming message.
     phone_sim.receive_sms(&phone, &mac_id, "Here now!");
@@ -124,7 +155,10 @@ async fn pair_and_sync() {
     // Unpair from the phone side.
     phone.unpair(&mac_id);
     wait_for(&mrx, |e| matches!(e, Event::Unpaired { .. }).then_some(())).await;
-    assert_eq!(mac.device(&phone_id).unwrap().pair_state, PairState::NotPaired);
+    assert_eq!(
+        mac.device(&phone_id).unwrap().pair_state,
+        PairState::NotPaired
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -144,10 +178,19 @@ async fn reconnect_requires_pinned_cert() {
     mcfg.data_dir = Some(dir.path().to_path_buf());
     let (mac, mrx) = Core::start(mcfg).unwrap();
     let phone_id = phone_ident.device_id.clone();
-    mac.connect_to(SocketAddr::from(([127, 0, 0, 1], phone.tcp_port())), Some(phone_id.clone()));
-    wait_for(&mrx, |e| matches!(e, Event::DeviceChanged(d) if d.reachable).then_some(())).await;
+    mac.connect_to(
+        SocketAddr::from(([127, 0, 0, 1], phone.tcp_port())),
+        Some(phone_id.clone()),
+    );
+    wait_for(&mrx, |e| {
+        matches!(e, Event::DeviceChanged(d) if d.reachable).then_some(())
+    })
+    .await;
     mac.request_pair(&phone_id);
-    wait_for(&prx, |e| matches!(e, Event::PairRequested { .. }).then_some(())).await;
+    wait_for(&prx, |e| {
+        matches!(e, Event::PairRequested { .. }).then_some(())
+    })
+    .await;
     phone.accept_pair(&mac.identity().device_id);
     wait_for(&mrx, |e| matches!(e, Event::Paired { .. }).then_some(())).await;
     assert!(dir.path().join("trusted_devices.json").exists());
@@ -166,7 +209,10 @@ async fn reconnect_requires_pinned_cert() {
     };
     let (impostor, _irx) = Core::start(impostor_cfg).unwrap();
     // Impostor dials the mac.
-    impostor.connect_to(SocketAddr::from(([127, 0, 0, 1], mac.tcp_port())), Some(mac.identity().device_id.clone()));
+    impostor.connect_to(
+        SocketAddr::from(([127, 0, 0, 1], mac.tcp_port())),
+        Some(mac.identity().device_id.clone()),
+    );
     let log = wait_for(&mrx, |e| match e {
         Event::Log(l) if l.contains("certificate of paired device") => Some(l.clone()),
         _ => None,
@@ -195,12 +241,22 @@ async fn history_persists_across_restart() {
     };
     {
         let (mac, mrx) = Core::start(cfg(48716)).unwrap();
-        mac.connect_to(SocketAddr::from(([127, 0, 0, 1], phone.tcp_port())), Some(phone_id.clone()));
-        wait_for(&mrx, |e| matches!(e, Event::DeviceChanged(d) if d.reachable).then_some(())).await;
+        mac.connect_to(
+            SocketAddr::from(([127, 0, 0, 1], phone.tcp_port())),
+            Some(phone_id.clone()),
+        );
+        wait_for(&mrx, |e| {
+            matches!(e, Event::DeviceChanged(d) if d.reachable).then_some(())
+        })
+        .await;
         mac.request_pair(&phone_id);
-        wait_for(&prx, |e| matches!(e, Event::PairRequested { .. }).then_some(())).await;
+        wait_for(&prx, |e| {
+            matches!(e, Event::PairRequested { .. }).then_some(())
+        })
+        .await;
         phone.accept_pair(&mac.identity().device_id);
-        poll(|| mac.conversations(&phone_id).len() == 5 && mac.contacts(&phone_id).len() == 4).await;
+        poll(|| mac.conversations(&phone_id).len() == 5 && mac.contacts(&phone_id).len() == 4)
+            .await;
     }
     // A second engine on the same data dir sees the history before connecting.
     let (mac2, _rx2) = Core::start(cfg(49716)).unwrap();

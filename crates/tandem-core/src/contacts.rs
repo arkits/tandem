@@ -33,7 +33,9 @@ pub fn parse_vcard(uid: &str, vcard: &str) -> Contact {
     let mut phones = Vec::new();
     let mut photo = None;
     for line in unfold(vcard) {
-        let Some((head, value)) = line.split_once(':') else { continue };
+        let Some((head, value)) = line.split_once(':') else {
+            continue;
+        };
         let mut parts = head.split(';');
         let prop = parts.next().unwrap_or("").to_ascii_uppercase();
         // Strip "item1." style groups.
@@ -66,7 +68,12 @@ pub fn parse_vcard(uid: &str, vcard: &str) -> Contact {
         let given = p.next().unwrap_or("");
         name = format!("{given} {family}").trim().to_string();
     }
-    Contact { uid: uid.to_string(), name, phones, photo }
+    Contact {
+        uid: uid.to_string(),
+        name,
+        phones,
+        photo,
+    }
 }
 
 /// A comparable key for a phone number: its last 10 digits.
@@ -90,7 +97,10 @@ mod tests {
         let c = parse_vcard("7", v);
         assert_eq!(c.name, "Jane Doe");
         assert_eq!(c.phones, vec!["+1 (415) 555-0100"]);
-        assert_eq!(c.photo.as_deref().map(|v| v.as_slice()), Some(&b"hello"[..]));
+        assert_eq!(
+            c.photo.as_deref().map(|v| v.as_slice()),
+            Some(&b"hello"[..])
+        );
     }
 
     #[test]

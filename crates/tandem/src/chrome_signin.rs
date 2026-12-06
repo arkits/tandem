@@ -30,12 +30,36 @@ pub struct Browser {
 }
 
 const BROWSERS: &[Browser] = &[
-    Browser { app: "Google Chrome", dir: "Google/Chrome", keychain: "Chrome Safe Storage" },
-    Browser { app: "Arc", dir: "Arc/User Data", keychain: "Arc Safe Storage" },
-    Browser { app: "Brave Browser", dir: "BraveSoftware/Brave-Browser", keychain: "Brave Safe Storage" },
-    Browser { app: "Microsoft Edge", dir: "Microsoft Edge", keychain: "Microsoft Edge Safe Storage" },
-    Browser { app: "Vivaldi", dir: "Vivaldi", keychain: "Vivaldi Safe Storage" },
-    Browser { app: "Chromium", dir: "Chromium", keychain: "Chromium Safe Storage" },
+    Browser {
+        app: "Google Chrome",
+        dir: "Google/Chrome",
+        keychain: "Chrome Safe Storage",
+    },
+    Browser {
+        app: "Arc",
+        dir: "Arc/User Data",
+        keychain: "Arc Safe Storage",
+    },
+    Browser {
+        app: "Brave Browser",
+        dir: "BraveSoftware/Brave-Browser",
+        keychain: "Brave Safe Storage",
+    },
+    Browser {
+        app: "Microsoft Edge",
+        dir: "Microsoft Edge",
+        keychain: "Microsoft Edge Safe Storage",
+    },
+    Browser {
+        app: "Vivaldi",
+        dir: "Vivaldi",
+        keychain: "Vivaldi Safe Storage",
+    },
+    Browser {
+        app: "Chromium",
+        dir: "Chromium",
+        keychain: "Chromium Safe Storage",
+    },
 ];
 
 /// How long to wait for the sign-in to land in the cookie store. Chrome
@@ -55,7 +79,9 @@ fn installed(app: &str) -> bool {
 /// The first installed Chromium browser that has a profile on disk.
 pub fn browser() -> Option<&'static Browser> {
     let support = app_support()?;
-    BROWSERS.iter().find(|b| installed(b.app) && support.join(b.dir).exists())
+    BROWSERS
+        .iter()
+        .find(|b| installed(b.app) && support.join(b.dir).exists())
 }
 
 enum State {
@@ -83,14 +109,24 @@ pub fn open() -> bool {
     let mut cur = CURRENT.lock().unwrap();
     if let Some(s) = cur.as_ref() {
         if matches!(*s.state.lock().unwrap(), State::Running) {
-            let _ = Command::new("open").args(["-a", browser().map_or("Google Chrome", |b| b.app), START_URL]).status();
+            let _ = Command::new("open")
+                .args([
+                    "-a",
+                    browser().map_or("Google Chrome", |b| b.app),
+                    START_URL,
+                ])
+                .status();
             return true;
         }
     }
     let Some(b) = browser() else {
         return false;
     };
-    if !Command::new("open").args(["-a", b.app, START_URL]).status().is_ok_and(|s| s.success()) {
+    if !Command::new("open")
+        .args(["-a", b.app, START_URL])
+        .status()
+        .is_ok_and(|s| s.success())
+    {
         return false;
     }
     *LAST_ERROR.lock().unwrap() = None;
@@ -118,7 +154,11 @@ pub fn open() -> bool {
 }
 
 pub fn is_open() -> bool {
-    CURRENT.lock().unwrap().as_ref().is_some_and(|s| matches!(*s.state.lock().unwrap(), State::Running))
+    CURRENT
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|s| matches!(*s.state.lock().unwrap(), State::Running))
 }
 
 pub fn poll() -> Poll {
@@ -162,11 +202,19 @@ fn watch(b: &Browser, cancel: &AtomicBool) -> Result<HashMap<String, String>, St
         for profile in profiles(&root) {
             match read_rows(&profile.join("Cookies")) {
                 Ok((rows, _)) => {
-                    let plain: Vec<_> = rows.iter().map(|r| (r.name.clone(), String::new(), r.host.clone())).collect();
+                    let plain: Vec<_> = rows
+                        .iter()
+                        .map(|r| (r.name.clone(), String::new(), r.host.clone()))
+                        .collect();
                     if pick(&plain).is_none() {
                         continue;
                     }
-                    let osid = rows.iter().filter(|r| r.name == "OSID").map(|r| r.updated).max().unwrap_or(0);
+                    let osid = rows
+                        .iter()
+                        .filter(|r| r.name == "OSID")
+                        .map(|r| r.updated)
+                        .max()
+                        .unwrap_or(0);
                     if best.as_ref().is_none_or(|(t, _)| osid > *t) {
                         best = Some((osid, rows));
                     }
@@ -176,9 +224,13 @@ fn watch(b: &Browser, cancel: &AtomicBool) -> Result<HashMap<String, String>, St
         }
         if let Some((_, rows)) = best {
             let key = keychain_key(b)?;
-            let all: Vec<(String, String, String)> =
-                rows.into_iter().filter_map(|r| Some((r.name.clone(), r.decrypt(&key)?, r.host))).collect();
-            return pick(&all).ok_or_else(|| "Couldn't decrypt the Google cookies from the browser.".to_string());
+            let all: Vec<(String, String, String)> = rows
+                .into_iter()
+                .filter_map(|r| Some((r.name.clone(), r.decrypt(&key)?, r.host)))
+                .collect();
+            return pick(&all).ok_or_else(|| {
+                "Couldn't decrypt the Google cookies from the browser.".to_string()
+            });
         }
         std::thread::sleep(Duration::from_secs(2));
     }
@@ -218,8 +270,14 @@ impl Row {
         }
         let data = self.encrypted.strip_prefix(b"v10")?;
         let mut buf = data.to_vec();
-        let plain = cbc::Decryptor::<aes::Aes128>::new(key.into(), &[b' '; 16].into()).decrypt_padded_mut::<Pkcs7>(&mut buf).ok()?;
-        let plain = if self.hashed && plain.len() >= 32 { &plain[32..] } else { plain };
+        let plain = cbc::Decryptor::<aes::Aes128>::new(key.into(), &[b' '; 16].into())
+            .decrypt_padded_mut::<Pkcs7>(&mut buf)
+            .ok()?;
+        let plain = if self.hashed && plain.len() >= 32 {
+            &plain[32..]
+        } else {
+            plain
+        };
         String::from_utf8(plain.to_vec()).ok()
     }
 }
@@ -249,7 +307,9 @@ fn read_rows(db: &Path) -> Result<(Vec<Row>, i64), String> {
     let result = (|| -> rusqlite::Result<(Vec<Row>, i64)> {
         let conn = rusqlite::Connection::open(&copy)?;
         let version: i64 = conn
-            .query_row("SELECT value FROM meta WHERE key = 'version'", [], |r| r.get::<_, String>(0))
+            .query_row("SELECT value FROM meta WHERE key = 'version'", [], |r| {
+                r.get::<_, String>(0)
+            })
             .map(|v| v.parse().unwrap_or(0))
             .unwrap_or(0);
         let mut stmt = conn.prepare(
@@ -305,7 +365,10 @@ mod tests {
         let len = plain.len();
         let mut buf = plain.clone();
         buf.resize(len + 16, 0);
-        let enc = cbc::Encryptor::<aes::Aes128>::new(&key.into(), &[b' '; 16].into()).encrypt_padded_mut::<Pkcs7>(&mut buf, len).unwrap().to_vec();
+        let enc = cbc::Encryptor::<aes::Aes128>::new(&key.into(), &[b' '; 16].into())
+            .encrypt_padded_mut::<Pkcs7>(&mut buf, len)
+            .unwrap()
+            .to_vec();
         let row = Row {
             host: ".google.com".into(),
             name: "SID".into(),

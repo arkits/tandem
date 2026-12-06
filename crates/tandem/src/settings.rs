@@ -103,7 +103,10 @@ pub fn is_dark(cx: &App) -> bool {
     match cx.global::<Settings>().appearance {
         Appearance::Light => false,
         Appearance::Dark => true,
-        Appearance::System => matches!(cx.window_appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark),
+        Appearance::System => matches!(
+            cx.window_appearance(),
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        ),
     }
 }
 
@@ -114,7 +117,15 @@ pub fn apply(cx: &mut App) {
     let style = Style::new(settings.style, dark);
     let bg = style.window_background;
     cx.set_global(style);
-    Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
+    Theme::change(
+        if dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        },
+        None,
+        cx,
+    );
     for w in cx.windows() {
         let _ = w.update(cx, |_, window, _| window.set_background_appearance(bg));
     }
@@ -146,7 +157,15 @@ enum Tab {
 }
 
 impl Tab {
-    const ALL: [Tab; 7] = [Tab::General, Tab::Appearance, Tab::Notifications, Tab::Features, Tab::Devices, Tab::Rcs, Tab::About];
+    const ALL: [Tab; 7] = [
+        Tab::General,
+        Tab::Appearance,
+        Tab::Notifications,
+        Tab::Features,
+        Tab::Devices,
+        Tab::Rcs,
+        Tab::About,
+    ];
     fn label(self) -> &'static str {
         match self {
             Tab::General => "General",
@@ -191,12 +210,14 @@ impl SettingsView {
             s.set_value(current, window, cx);
             s
         });
-        let subs = vec![cx.subscribe_in(&name, window, |_, input, ev: &InputEvent, _, cx| {
-            if matches!(ev, InputEvent::Change | InputEvent::Blur) {
-                let v = input.read(cx).value().trim().to_string();
-                update(cx, |s| s.device_name = (!v.is_empty()).then_some(v));
-            }
-        })];
+        let subs = vec![
+            cx.subscribe_in(&name, window, |_, input, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::Change | InputEvent::Blur) {
+                    let v = input.read(cx).value().trim().to_string();
+                    update(cx, |s| s.device_name = (!v.is_empty()).then_some(v));
+                }
+            }),
+        ];
         // Device list changes come from the network; refresh while open.
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_secs(1)).await;
@@ -205,22 +226,37 @@ impl SettingsView {
             }
         })
         .detach();
-        let cmd_name = cx.new(|cx| InputState::new(window, cx).placeholder("Name, e.g. Lock screen"));
-        let cmd_line = cx.new(|cx| InputState::new(window, cx).placeholder("Shell command, e.g. pmset displaysleepnow"));
-        SettingsView { tab: Tab::General, name, cmd_name, cmd_line, _subs: subs }
+        let cmd_name =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Name, e.g. Lock screen"));
+        let cmd_line = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Shell command, e.g. pmset displaysleepnow")
+        });
+        SettingsView {
+            tab: Tab::General,
+            name,
+            cmd_name,
+            cmd_line,
+            _subs: subs,
+        }
     }
 
     pub fn open(cx: &mut App) {
         // Reuse an open settings window.
         if let Some(h) = cx.try_global::<SettingsWindow>().and_then(|w| w.0) {
-            if h.update(cx, |_, window, _| window.activate_window()).is_ok() {
+            if h.update(cx, |_, window, _| window.activate_window())
+                .is_ok()
+            {
                 cx.activate(true);
                 return;
             }
         }
         let style = cx.global::<Style>().clone();
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(680.), px(500.)), cx))),
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                None,
+                size(px(680.), px(500.)),
+                cx,
+            ))),
             titlebar: Some(TitlebarOptions {
                 title: Some("Tandem Settings".into()),
                 appears_transparent: true,
@@ -231,7 +267,9 @@ impl SettingsView {
             is_minimizable: false,
             ..Default::default()
         };
-        if let Ok((h, _)) = gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| SettingsView::new(window, cx))) {
+        if let Ok((h, _)) = gpui_kit::open_window(options, cx, |window, cx| {
+            cx.new(|cx| SettingsView::new(window, cx))
+        }) {
             cx.set_global(SettingsWindow(Some(h)));
         }
         cx.activate(true);
@@ -251,13 +289,24 @@ impl SettingsView {
                     .flex()
                     .flex_col()
                     .child(div().text_size(px(13.)).child(label.to_string()))
-                    .children(detail.map(|d| div().text_size(px(11.)).text_color(s.text_muted).child(d.to_string()))),
+                    .children(detail.map(|d| {
+                        div()
+                            .text_size(px(11.))
+                            .text_color(s.text_muted)
+                            .child(d.to_string())
+                    })),
             )
             .child(div().flex_none().child(control))
     }
 
     fn group(title: &str, rows: Vec<AnyElement>, s: &Style) -> Div {
-        let mut body = div().flex().flex_col().rounded(px(10.)).bg(s.control).border_1().border_color(s.hairline);
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .rounded(px(10.))
+            .bg(s.control)
+            .border_1()
+            .border_color(s.hairline);
         let n = rows.len();
         for (i, r) in rows.into_iter().enumerate() {
             body = body.child(r);
@@ -269,7 +318,14 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap(px(6.))
-            .child(div().px(px(4.)).text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(s.text_muted).child(title.to_string()))
+            .child(
+                div()
+                    .px(px(4.))
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(s.text_muted)
+                    .child(title.to_string()),
+            )
             .child(body)
     }
 
@@ -282,7 +338,18 @@ impl SettingsView {
                     vec![Self::row(
                         "Name",
                         Some("How phones see this Mac. Applies after restarting Tandem."),
-                        div().w(px(170.)).flex_none().h(px(28.)).px(px(8.)).rounded(px(6.)).bg(s.content).border_1().border_color(s.hairline).flex().items_center().child(Input::new(&self.name).appearance(false)),
+                        div()
+                            .w(px(170.))
+                            .flex_none()
+                            .h(px(28.))
+                            .px(px(8.))
+                            .rounded(px(6.))
+                            .bg(s.content)
+                            .border_1()
+                            .border_color(s.hairline)
+                            .flex()
+                            .items_center()
+                            .child(Input::new(&self.name).appearance(false)),
                         s,
                     )
                     .into_any_element()],
@@ -295,14 +362,18 @@ impl SettingsView {
                         Self::row(
                             "Show in Dock",
                             None,
-                            toggle("dock", st.show_in_dock, s).on_click(cx.listener(|_, _, _, cx| update(cx, |s| s.show_in_dock = !s.show_in_dock))),
+                            toggle("dock", st.show_in_dock, s).on_click(cx.listener(
+                                |_, _, _, cx| update(cx, |s| s.show_in_dock = !s.show_in_dock),
+                            )),
                             s,
                         )
                         .into_any_element(),
                         Self::row(
                             "Show in menu bar",
                             Some("Battery, recent messages and quick actions."),
-                            toggle("menubar", st.show_menu_bar, s).on_click(cx.listener(|_, _, _, cx| update(cx, |s| s.show_menu_bar = !s.show_menu_bar))),
+                            toggle("menubar", st.show_menu_bar, s).on_click(cx.listener(
+                                |_, _, _, cx| update(cx, |s| s.show_menu_bar = !s.show_menu_bar),
+                            )),
                             s,
                         )
                         .into_any_element(),
@@ -315,23 +386,43 @@ impl SettingsView {
                 let styles: Vec<AnyElement> = [StyleKind::LiquidGlass, StyleKind::Classic]
                     .into_iter()
                     .map(|k| {
-                        segment(SharedString::from(format!("st-{}", k.label())), k.label(), st.style == k, s)
-                            .on_click(cx.listener(move |_, _, _, cx| update(cx, |s| s.style = k)))
-                            .into_any_element()
+                        segment(
+                            SharedString::from(format!("st-{}", k.label())),
+                            k.label(),
+                            st.style == k,
+                            s,
+                        )
+                        .on_click(cx.listener(move |_, _, _, cx| update(cx, |s| s.style = k)))
+                        .into_any_element()
                     })
                     .collect();
-                let modes: Vec<AnyElement> = [(Appearance::System, "Auto"), (Appearance::Light, "Light"), (Appearance::Dark, "Dark")]
-                    .into_iter()
-                    .map(|(a, l)| {
-                        segment(SharedString::from(format!("ap-{l}")), l, st.appearance == a, s)
-                            .on_click(cx.listener(move |_, _, _, cx| update(cx, |s| s.appearance = a)))
-                            .into_any_element()
-                    })
-                    .collect();
+                let modes: Vec<AnyElement> = [
+                    (Appearance::System, "Auto"),
+                    (Appearance::Light, "Light"),
+                    (Appearance::Dark, "Dark"),
+                ]
+                .into_iter()
+                .map(|(a, l)| {
+                    segment(
+                        SharedString::from(format!("ap-{l}")),
+                        l,
+                        st.appearance == a,
+                        s,
+                    )
+                    .on_click(cx.listener(move |_, _, _, cx| update(cx, |s| s.appearance = a)))
+                    .into_any_element()
+                })
+                .collect();
                 vec![Self::group(
                     "LOOK",
                     vec![
-                        Self::row("Style", Some("Liquid Glass uses translucent, layered surfaces."), segmented(styles, s), s).into_any_element(),
+                        Self::row(
+                            "Style",
+                            Some("Liquid Glass uses translucent, layered surfaces."),
+                            segmented(styles, s),
+                            s,
+                        )
+                        .into_any_element(),
                         Self::row("Appearance", None, segmented(modes, s), s).into_any_element(),
                     ],
                     s,
@@ -344,21 +435,27 @@ impl SettingsView {
                     Self::row(
                         "New text messages",
                         None,
-                        toggle("n-sms", st.notify_messages, s).on_click(cx.listener(|_, _, _, cx| update(cx, |s| s.notify_messages = !s.notify_messages))),
+                        toggle("n-sms", st.notify_messages, s).on_click(cx.listener(
+                            |_, _, _, cx| update(cx, |s| s.notify_messages = !s.notify_messages),
+                        )),
                         s,
                     )
                     .into_any_element(),
                     Self::row(
                         "Phone notifications",
                         Some("Mirrors notifications from apps on your phone."),
-                        toggle("n-phone", st.notify_phone, s).on_click(cx.listener(|_, _, _, cx| update(cx, |s| s.notify_phone = !s.notify_phone))),
+                        toggle("n-phone", st.notify_phone, s).on_click(cx.listener(
+                            |_, _, _, cx| update(cx, |s| s.notify_phone = !s.notify_phone),
+                        )),
                         s,
                     )
                     .into_any_element(),
                     Self::row(
                         "Calls",
                         Some("Incoming and missed calls on your phone."),
-                        toggle("n-calls", st.notify_calls, s).on_click(cx.listener(|_, _, _, cx| update(cx, |s| s.notify_calls = !s.notify_calls))),
+                        toggle("n-calls", st.notify_calls, s).on_click(cx.listener(
+                            |_, _, _, cx| update(cx, |s| s.notify_calls = !s.notify_calls),
+                        )),
                         s,
                     )
                     .into_any_element(),
@@ -381,27 +478,42 @@ impl SettingsView {
                         };
                         let id = d.id.clone();
                         let action: AnyElement = match (d.pair_state, d.reachable) {
-                            (PairState::Paired, true) => crate::app::pill(SharedString::from(format!("unpair-{id}")), "Unpair", s, false)
-                                .on_click({
-                                    let core = core.clone();
-                                    let id = id.clone();
-                                    move |_, _, _| core.unpair(&id)
-                                })
-                                .into_any_element(),
-                            (PairState::NotPaired, true) => crate::app::pill(SharedString::from(format!("pair-{id}")), "Pair", s, true)
-                                .on_click({
-                                    let core = core.clone();
-                                    let id = id.clone();
-                                    move |_, _, _| core.request_pair(&id)
-                                })
-                                .into_any_element(),
-                            _ => crate::app::pill(SharedString::from(format!("forget-{id}")), "Forget", s, false)
-                                .on_click({
-                                    let core = core.clone();
-                                    let id = id.clone();
-                                    move |_, _, _| core.remove_device(&id)
-                                })
-                                .into_any_element(),
+                            (PairState::Paired, true) => crate::app::pill(
+                                SharedString::from(format!("unpair-{id}")),
+                                "Unpair",
+                                s,
+                                false,
+                            )
+                            .on_click({
+                                let core = core.clone();
+                                let id = id.clone();
+                                move |_, _, _| core.unpair(&id)
+                            })
+                            .into_any_element(),
+                            (PairState::NotPaired, true) => crate::app::pill(
+                                SharedString::from(format!("pair-{id}")),
+                                "Pair",
+                                s,
+                                true,
+                            )
+                            .on_click({
+                                let core = core.clone();
+                                let id = id.clone();
+                                move |_, _, _| core.request_pair(&id)
+                            })
+                            .into_any_element(),
+                            _ => crate::app::pill(
+                                SharedString::from(format!("forget-{id}")),
+                                "Forget",
+                                s,
+                                false,
+                            )
+                            .on_click({
+                                let core = core.clone();
+                                let id = id.clone();
+                                move |_, _, _| core.remove_device(&id)
+                            })
+                            .into_any_element(),
                         };
                         div()
                             .px(px(14.))
@@ -416,10 +528,19 @@ impl SettingsView {
                                     .min_w_0()
                                     .flex()
                                     .flex_col()
-                                    .child(div().text_size(px(13.)).truncate().child(d.name.clone()))
-                                    .child(div().text_size(px(11.)).text_color(s.text_muted).child(status)),
+                                    .child(
+                                        div().text_size(px(13.)).truncate().child(d.name.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .text_color(s.text_muted)
+                                            .child(status),
+                                    ),
                             )
-                            .when_some(d.battery.clone().filter(|_| d.reachable), |e, b| e.child(widgets::battery(b.charge, b.charging, s)))
+                            .when_some(d.battery.clone().filter(|_| d.reachable), |e, b| {
+                                e.child(widgets::battery(b.charge, b.charging, s))
+                            })
                             .child(action)
                             .into_any_element()
                     })
@@ -428,7 +549,12 @@ impl SettingsView {
                 vec![Self::group(
                     "DEVICES",
                     if empty {
-                        vec![div().p(px(14.)).text_size(px(12.5)).text_color(s.text_muted).child("No devices found yet.").into_any_element()]
+                        vec![div()
+                            .p(px(14.))
+                            .text_size(px(12.5))
+                            .text_color(s.text_muted)
+                            .child("No devices found yet.")
+                            .into_any_element()]
                     } else {
                         rows
                     },
@@ -440,7 +566,13 @@ impl SettingsView {
             Tab::About => {
                 let core = cx.global::<CoreHandle>().0.clone();
                 let id = core.identity();
-                let mono = |t: String| div().text_size(px(11.)).font_family("Menlo").text_color(s.text_muted).child(t);
+                let mono = |t: String| {
+                    div()
+                        .text_size(px(11.))
+                        .font_family("Menlo")
+                        .text_color(s.text_muted)
+                        .child(t)
+                };
                 vec![
                     div()
                         .flex()
@@ -449,22 +581,43 @@ impl SettingsView {
                         .gap(px(6.))
                         .py(px(10.))
                         .child(device_tile("phone", px(56.), s))
-                        .child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).child("Tandem"))
-                        .child(div().text_size(px(12.)).text_color(s.text_muted).child(format!("Version {}", env!("CARGO_PKG_VERSION"))))
-                        .child(div().text_size(px(12.)).text_color(s.text_muted).child("KDE Connect–compatible · protocol v8"))
+                        .child(
+                            div()
+                                .text_size(px(20.))
+                                .font_weight(FontWeight::BOLD)
+                                .child("Tandem"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(s.text_muted)
+                                .child(format!("Version {}", env!("CARGO_PKG_VERSION"))),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(s.text_muted)
+                                .child("KDE Connect–compatible · protocol v8"),
+                        )
                         .into_any_element(),
                     Self::group(
                         "IDENTITY",
                         vec![
-                            Self::row("Device ID", None, mono(id.device_id.clone()), s).into_any_element(),
-                            Self::row("Listening port", None, mono(core.tcp_port().to_string()), s).into_any_element(),
+                            Self::row("Device ID", None, mono(id.device_id.clone()), s)
+                                .into_any_element(),
+                            Self::row("Listening port", None, mono(core.tcp_port().to_string()), s)
+                                .into_any_element(),
                             div()
                                 .px(px(14.))
                                 .py(px(10.))
                                 .flex()
                                 .flex_col()
                                 .gap(px(4.))
-                                .child(div().text_size(px(13.)).child("Certificate fingerprint (SHA-256)"))
+                                .child(
+                                    div()
+                                        .text_size(px(13.))
+                                        .child("Certificate fingerprint (SHA-256)"),
+                                )
                                 .child(mono(core.fingerprint()))
                                 .into_any_element(),
                         ],
@@ -482,7 +635,18 @@ impl SettingsView {
         let st = cx.global::<Settings>().clone();
         let core = cx.global::<CoreHandle>().0.clone();
         let field = |input: &Entity<InputState>, w: f32| {
-            div().w(px(w)).flex_none().h(px(28.)).px(px(8.)).rounded(px(6.)).bg(s.content).border_1().border_color(s.hairline).flex().items_center().child(Input::new(input).appearance(false))
+            div()
+                .w(px(w))
+                .flex_none()
+                .h(px(28.))
+                .px(px(8.))
+                .rounded(px(6.))
+                .bg(s.content)
+                .border_1()
+                .border_color(s.hairline)
+                .flex()
+                .items_center()
+                .child(Input::new(input).appearance(false))
         };
         let downloads = core.downloads_dir();
         let needs_access = st.remote_input && !crate::desktop::input_permitted();
@@ -495,12 +659,13 @@ impl SettingsView {
                 Self::row(
                     &c.name,
                     Some(&c.command),
-                    crate::app::pill(SharedString::from(format!("rm-{key}")), "Remove", s, false).on_click(move |_, _, cx| {
-                        if let Err(e) = core.remove_command(&key) {
-                            tracing::warn!("removing command: {e:#}");
-                        }
-                        cx.refresh_windows();
-                    }),
+                    crate::app::pill(SharedString::from(format!("rm-{key}")), "Remove", s, false)
+                        .on_click(move |_, _, cx| {
+                            if let Err(e) = core.remove_command(&key) {
+                                tracing::warn!("removing command: {e:#}");
+                            }
+                            cx.refresh_windows();
+                        }),
                     s,
                 )
                 .into_any_element()
@@ -515,20 +680,26 @@ impl SettingsView {
                 .gap(px(8.))
                 .child(field(&self.cmd_name, 130.))
                 .child(div().flex_1().min_w_0().child(field(&self.cmd_line, 210.)))
-                .child(crate::app::pill("add-cmd", "Add", s, true).on_click(cx.listener(|this, _, window, cx| {
-                    let name = this.cmd_name.read(cx).value().trim().to_string();
-                    let line = this.cmd_line.read(cx).value().trim().to_string();
-                    if name.is_empty() || line.is_empty() {
-                        return;
-                    }
-                    let core = cx.global::<CoreHandle>().0.clone();
-                    if let Err(e) = core.add_command(&name, &line) {
-                        tracing::warn!("adding command: {e:#}");
-                    }
-                    this.cmd_name.update(cx, |s, cx| s.set_value("", window, cx));
-                    this.cmd_line.update(cx, |s, cx| s.set_value("", window, cx));
-                    cx.notify();
-                })))
+                .child(
+                    crate::app::pill("add-cmd", "Add", s, true).on_click(cx.listener(
+                        |this, _, window, cx| {
+                            let name = this.cmd_name.read(cx).value().trim().to_string();
+                            let line = this.cmd_line.read(cx).value().trim().to_string();
+                            if name.is_empty() || line.is_empty() {
+                                return;
+                            }
+                            let core = cx.global::<CoreHandle>().0.clone();
+                            if let Err(e) = core.add_command(&name, &line) {
+                                tracing::warn!("adding command: {e:#}");
+                            }
+                            this.cmd_name
+                                .update(cx, |s, cx| s.set_value("", window, cx));
+                            this.cmd_line
+                                .update(cx, |s, cx| s.set_value("", window, cx));
+                            cx.notify();
+                        },
+                    )),
+                )
                 .into_any_element(),
         );
 
@@ -604,7 +775,12 @@ impl SettingsView {
     fn render_rcs(&mut self, s: &Style, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let core = cx.global::<CoreHandle>().0.clone();
         let gm = core.gm_status();
-        let text = |t: &str| div().text_size(px(12.)).text_color(s.text_muted).child(t.to_string());
+        let text = |t: &str| {
+            div()
+                .text_size(px(12.))
+                .text_color(s.text_muted)
+                .child(t.to_string())
+        };
         let signing_in = crate::google_signin::is_open();
         let (label, detail): (&str, String) = match gm.state {
             GmState::Unavailable => ("Not installed", "The tandem-gm helper wasn't found next to Tandem. Build the app with scripts/bundle-macos.sh.".into()),
@@ -628,27 +804,41 @@ impl SettingsView {
             GmState::PhoneOffline => ("Phone not responding", "Linked, but your phone isn't answering. Check that it's online.".into()),
             GmState::Error => ("Problem", String::new()),
         };
-        let detail = if gm.detail.is_empty() || signing_in { detail } else { gm.detail.clone() };
-        let device = core.devices().into_iter().find(|d| d.pair_state == PairState::Paired && d.device_type == "phone").map(|d| d.id);
+        let detail = if gm.detail.is_empty() || signing_in {
+            detail
+        } else {
+            gm.detail.clone()
+        };
+        let device = core
+            .devices()
+            .into_iter()
+            .find(|d| d.pair_state == PairState::Paired && d.device_type == "phone")
+            .map(|d| d.id);
         let action: AnyElement = match gm.state {
             GmState::Unavailable => div().into_any_element(),
-            GmState::LoggedOut if signing_in => crate::app::pill("gm-signin-cancel", "Cancel", s, false)
-                .on_click(|_, _, _| crate::google_signin::close())
-                .into_any_element(),
+            GmState::LoggedOut if signing_in => {
+                crate::app::pill("gm-signin-cancel", "Cancel", s, false)
+                    .on_click(|_, _, _| crate::google_signin::close())
+                    .into_any_element()
+            }
             GmState::LoggedOut => div()
                 .flex()
                 .gap(px(8.))
-                .child(crate::app::pill("gm-qr", "Use QR Code", s, false).on_click({
-                    let core = core.clone();
-                    let device = device.clone();
-                    move |_, _, _| {
-                        core.gm_link(device.as_deref());
-                    }
-                }))
-                .child(crate::app::pill("gm-google", "Sign In with Google…", s, true).on_click({
-                    let core = core.clone();
-                    move |_, _, cx| sign_in_with_google(core.clone(), device.clone(), cx)
-                }))
+                .child(
+                    crate::app::pill("gm-qr", "Use QR Code", s, false).on_click({
+                        let core = core.clone();
+                        let device = device.clone();
+                        move |_, _, _| {
+                            core.gm_link(device.as_deref());
+                        }
+                    }),
+                )
+                .child(
+                    crate::app::pill("gm-google", "Sign In with Google…", s, true).on_click({
+                        let core = core.clone();
+                        move |_, _, cx| sign_in_with_google(core.clone(), device.clone(), cx)
+                    }),
+                )
                 .into_any_element(),
             GmState::Pairing => crate::app::pill("gm-cancel", "Cancel", s, false)
                 .on_click({
@@ -667,8 +857,18 @@ impl SettingsView {
                 })
                 .into_any_element(),
         };
-        let mut out = vec![Self::group("GOOGLE MESSAGES", vec![Self::row(label, (!detail.is_empty()).then_some(detail.as_str()), action, s).into_any_element()], s)
-            .into_any_element()];
+        let mut out = vec![Self::group(
+            "GOOGLE MESSAGES",
+            vec![Self::row(
+                label,
+                (!detail.is_empty()).then_some(detail.as_str()),
+                action,
+                s,
+            )
+            .into_any_element()],
+            s,
+        )
+        .into_any_element()];
         if let (GmState::Pairing, Some(emoji)) = (gm.state, gm.emoji.as_deref()) {
             out.push(
                 div()
@@ -715,7 +915,12 @@ impl SettingsView {
                             .flex()
                             .flex_col()
                             .gap(px(8.))
-                            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("On your phone"))
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child("On your phone"),
+                            )
                             .child(text("1. Open Google Messages"))
                             .child(text("2. Tap your profile picture, then Device pairing"))
                             .child(text("3. Tap QR code scanner and point it at this code"))
@@ -750,7 +955,9 @@ fn sign_in_with_google(core: Core, device: Option<String>, cx: &mut App) {
         return;
     }
     cx.spawn(async move |cx| loop {
-        cx.background_executor().timer(Duration::from_millis(500)).await;
+        cx.background_executor()
+            .timer(Duration::from_millis(500))
+            .await;
         let result = cx.update(|_| crate::google_signin::poll());
         match result {
             crate::google_signin::Poll::Pending => {}
@@ -787,7 +994,13 @@ fn qr_code(data: &str) -> AnyElement {
         }
         grid = grid.child(row);
     }
-    div().flex_none().p(px(14.)).rounded(px(12.)).bg(white()).child(grid).into_any_element()
+    div()
+        .flex_none()
+        .p(px(14.))
+        .rounded(px(12.))
+        .bg(white())
+        .child(grid)
+        .into_any_element()
 }
 
 impl Render for SettingsView {
@@ -812,7 +1025,11 @@ impl Render for SettingsView {
                         let h = s.hover;
                         d.hover(move |d| d.bg(h))
                     })
-                    .child(icon(t.icon(), px(15.), if active { s.selection_text } else { s.accent }))
+                    .child(icon(
+                        t.icon(),
+                        px(15.),
+                        if active { s.selection_text } else { s.accent },
+                    ))
                     .child(div().text_size(px(13.)).child(t.label()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.tab = t;
@@ -839,7 +1056,12 @@ impl Render for SettingsView {
                     .bg(s.chrome)
                     .border_r_1()
                     .border_color(s.hairline)
-                    .child(div().id("settings-drag").h(px(48.)).on_mouse_down(MouseButton::Left, |_, w, _| w.start_window_move()))
+                    .child(
+                        div()
+                            .id("settings-drag")
+                            .h(px(48.))
+                            .on_mouse_down(MouseButton::Left, |_, w, _| w.start_window_move()),
+                    )
                     .children(tabs),
             )
             .child(
@@ -862,7 +1084,15 @@ impl Render for SettingsView {
                             .on_mouse_down(MouseButton::Left, |_, w, _| w.start_window_move())
                             .child(self.tab.label()),
                     )
-                    .child(div().px(px(24.)).pb(px(24.)).flex().flex_col().gap(px(18.)).children(content)),
+                    .child(
+                        div()
+                            .px(px(24.))
+                            .pb(px(24.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(18.))
+                            .children(content),
+                    ),
             )
     }
 }

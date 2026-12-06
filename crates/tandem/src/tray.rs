@@ -5,9 +5,11 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use tandem_core::{PairState, Event};
+use tandem_core::{Event, PairState};
 use tray_icon::menu::{Menu as TrayMenu, MenuEvent, MenuItem as TrayMenuItem, PredefinedMenuItem};
-use tray_icon::{MouseButton as TrayButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use tray_icon::{
+    MouseButton as TrayButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
+};
 
 use crate::app::{short_time, Section};
 use crate::settings::{CoreHandle, Settings, SettingsView};
@@ -37,12 +39,18 @@ const ID_QUIT: &str = "quit";
 fn tray_image() -> Option<tray_icon::Icon> {
     use resvg::{tiny_skia, usvg};
     let svg = crate::assets::icon_bytes("icons/smartphone.svg")?;
-    let svg = String::from_utf8_lossy(&svg).replace("currentColor", "#000").replace("stroke-width=\"1.75\"", "stroke-width=\"2\"");
+    let svg = String::from_utf8_lossy(&svg)
+        .replace("currentColor", "#000")
+        .replace("stroke-width=\"1.75\"", "stroke-width=\"2\"");
     let tree = usvg::Tree::from_str(&svg, &usvg::Options::default()).ok()?;
     let px = 36u32;
     let mut pixmap = tiny_skia::Pixmap::new(px, px)?;
     let scale = px as f32 / tree.size().width();
-    resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
     tray_icon::Icon::from_rgba_with_scale(pixmap.data().to_vec(), px, px, 2.0).ok()
 }
 
@@ -86,18 +94,33 @@ fn create_icon(menu: &TrayMenu) -> Option<TrayIcon> {
 
 pub fn install(cx: &mut App) {
     let (menu, status) = build_menu();
-    let icon = cx.global::<Settings>().show_menu_bar.then(|| create_icon(&menu)).flatten();
-    cx.set_global(TrayState { icon, status, menu, title: String::new(), popover: None });
+    let icon = cx
+        .global::<Settings>()
+        .show_menu_bar
+        .then(|| create_icon(&menu))
+        .flatten();
+    cx.set_global(TrayState {
+        icon,
+        status,
+        menu,
+        title: String::new(),
+        popover: None,
+    });
     refresh(cx);
 
     if std::env::var_os("TANDEM_SHOW_POPOVER").is_some() {
         // Dev aid: open the popover where the menu bar extra usually sits.
         cx.spawn(async move |cx| {
-            cx.background_executor().timer(Duration::from_millis(1500)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(1500))
+                .await;
             cx.update(|cx| {
                 if let Some(d) = cx.primary_display() {
                     let b = d.bounds();
-                    open_popover(point(b.origin.x + b.size.width - px(420.), b.origin.y + px(34.)), cx);
+                    open_popover(
+                        point(b.origin.x + b.size.width - px(420.), b.origin.y + px(34.)),
+                        cx,
+                    );
                 }
             });
         })
@@ -106,10 +129,18 @@ pub fn install(cx: &mut App) {
 
     // tray-icon delivers events on global channels; drain them on the UI thread.
     cx.spawn(async move |cx| loop {
-        cx.background_executor().timer(Duration::from_millis(60)).await;
+        cx.background_executor()
+            .timer(Duration::from_millis(60))
+            .await;
         cx.update(|cx| {
             while let Ok(e) = TrayIconEvent::receiver().try_recv() {
-                if let TrayIconEvent::Click { button: TrayButton::Left, button_state: MouseButtonState::Up, rect, .. } = e {
+                if let TrayIconEvent::Click {
+                    button: TrayButton::Left,
+                    button_state: MouseButtonState::Up,
+                    rect,
+                    ..
+                } = e
+                {
                     toggle_popover(rect, cx);
                 }
             }
@@ -123,7 +154,9 @@ pub fn install(cx: &mut App) {
 
 fn first_device(cx: &App) -> Option<tandem_core::DeviceSnapshot> {
     let core = &cx.global::<CoreHandle>().0;
-    core.devices().into_iter().find(|d| d.pair_state == PairState::Paired && d.reachable)
+    core.devices()
+        .into_iter()
+        .find(|d| d.pair_state == PairState::Paired && d.reachable)
 }
 
 fn handle_menu(id: &str, cx: &mut App) {
@@ -142,7 +175,12 @@ fn handle_menu(id: &str, cx: &mut App) {
         }
         ID_SEND_FILES => {
             if let Some(d) = first_device(cx) {
-                let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Send".into()) });
+                let rx = cx.prompt_for_paths(PathPromptOptions {
+                    files: true,
+                    directories: false,
+                    multiple: true,
+                    prompt: Some("Send".into()),
+                });
                 cx.spawn(async move |_| {
                     if let Ok(Ok(Some(paths))) = rx.await {
                         core.send_files(&d.id, paths);
@@ -193,24 +231,46 @@ pub fn refresh(cx: &mut App) {
         .devices()
         .into_iter()
         .find(|d| d.pair_state == PairState::Paired && d.reachable)
-        .or_else(|| core.devices().into_iter().find(|d| d.pair_state == PairState::Paired));
+        .or_else(|| {
+            core.devices()
+                .into_iter()
+                .find(|d| d.pair_state == PairState::Paired)
+        });
     let (status, unread) = match &dev {
         Some(d) if d.reachable => {
             let mut s = d.name.clone();
             if let Some(b) = &d.battery {
-                s.push_str(&format!(" — {}%{}", b.charge, if b.charging { " charging" } else { "" }));
+                s.push_str(&format!(
+                    " — {}%{}",
+                    b.charge,
+                    if b.charging { " charging" } else { "" }
+                ));
             }
-            (s, core.conversations(&d.id).iter().filter(|c| c.unread).count())
+            (
+                s,
+                core.conversations(&d.id)
+                    .iter()
+                    .filter(|c| c.unread)
+                    .count(),
+            )
         }
         Some(d) => (format!("{} — offline", d.name), 0),
         None => ("No paired devices".into(), 0),
     };
-    let title = if unread > 0 { unread.to_string() } else { String::new() };
+    let title = if unread > 0 {
+        unread.to_string()
+    } else {
+        String::new()
+    };
     let st = cx.global_mut::<TrayState>();
     st.status.set_text(status);
     if st.title != title {
         if let Some(i) = &st.icon {
-            i.set_title(if title.is_empty() { None } else { Some(title.clone()) });
+            i.set_title(if title.is_empty() {
+                None
+            } else {
+                Some(title.clone())
+            });
         }
         st.title = title;
     }
@@ -238,7 +298,10 @@ fn toggle_popover(rect: tray_icon::Rect, cx: &mut App) {
 fn open_popover(origin: Point<Pixels>, cx: &mut App) {
     let (w, h) = (px(360.), px(500.));
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds { origin, size: size(w, h) })),
+        window_bounds: Some(WindowBounds::Windowed(Bounds {
+            origin,
+            size: size(w, h),
+        })),
         titlebar: None,
         kind: WindowKind::PopUp,
         focus: true,
@@ -247,7 +310,9 @@ fn open_popover(origin: Point<Pixels>, cx: &mut App) {
         window_background: WindowBackgroundAppearance::Transparent,
         ..Default::default()
     };
-    if let Ok((handle, _)) = gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Popover::new(window, cx))) {
+    if let Ok((handle, _)) = gpui_kit::open_window(options, cx, |window, cx| {
+        cx.new(|cx| Popover::new(window, cx))
+    }) {
         cx.global_mut::<TrayState>().popover = Some(handle);
         cx.activate(true);
     }
@@ -287,7 +352,11 @@ impl Render for Popover {
             .devices()
             .into_iter()
             .find(|d| d.pair_state == PairState::Paired && d.reachable)
-            .or_else(|| core.devices().into_iter().find(|d| d.pair_state == PairState::Paired));
+            .or_else(|| {
+                core.devices()
+                    .into_iter()
+                    .find(|d| d.pair_state == PairState::Paired)
+            });
 
         let header = match &dev {
             None => div()
@@ -296,7 +365,12 @@ impl Render for Popover {
                 .items_center()
                 .gap(px(10.))
                 .child(icon(Icon::Radar, px(22.), s.text_muted))
-                .child(div().text_size(px(13.)).text_color(s.text_muted).child("No paired phone yet"))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(s.text_muted)
+                        .child("No paired phone yet"),
+                )
                 .into_any_element(),
             Some(d) => {
                 let id1 = d.id.clone();
@@ -314,7 +388,13 @@ impl Render for Popover {
                             .flex()
                             .flex_col()
                             .gap(px(3.))
-                            .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).truncate().child(d.name.clone()))
+                            .child(
+                                div()
+                                    .text_size(px(13.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .truncate()
+                                    .child(d.name.clone()),
+                            )
                             .child(
                                 div()
                                     .flex()
@@ -324,24 +404,32 @@ impl Render for Popover {
                                     .text_color(s.text_muted)
                                     .when(!d.reachable, |e| e.child("Offline"))
                                     .when_some(d.battery.clone().filter(|_| d.reachable), |e, b| {
-                                        e.child(widgets::battery(b.charge, b.charging, &s)).child(format!("{}%", b.charge))
+                                        e.child(widgets::battery(b.charge, b.charging, &s))
+                                            .child(format!("{}%", b.charge))
                                     })
-                                    .when_some(d.signal.clone().filter(|_| d.reachable), |e, (sig, net)| {
-                                        e.child(widgets::signal(sig, &s)).child(net)
-                                    }),
+                                    .when_some(
+                                        d.signal.clone().filter(|_| d.reachable),
+                                        |e, (sig, net)| {
+                                            e.child(widgets::signal(sig, &s)).child(net)
+                                        },
+                                    ),
                             ),
                     )
                     .child(
-                        crate::app::icon_button("pop-ping", Icon::Ping, &s)
-                            .on_click(move |_, _, cx| {
-                                cx.global::<CoreHandle>().0.ping(&id1, Some("Hello from Tandem"));
-                            }),
+                        crate::app::icon_button("pop-ping", Icon::Ping, &s).on_click(
+                            move |_, _, cx| {
+                                cx.global::<CoreHandle>()
+                                    .0
+                                    .ping(&id1, Some("Hello from Tandem"));
+                            },
+                        ),
                     )
                     .child(
-                        crate::app::icon_button("pop-find", Icon::BellRing, &s)
-                            .on_click(move |_, _, cx| {
+                        crate::app::icon_button("pop-find", Icon::BellRing, &s).on_click(
+                            move |_, _, cx| {
                                 cx.global::<CoreHandle>().0.find_my_phone(&id2);
-                            }),
+                            },
+                        ),
                     )
                     .into_any_element()
             }
@@ -379,12 +467,33 @@ impl Render for Popover {
                                     div()
                                         .flex()
                                         .gap(px(6.))
-                                        .child(div().flex_1().min_w_0().truncate().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).child(c.display_name.clone()))
-                                        .child(div().text_size(px(11.)).text_color(s.text_muted).child(short_time(c.latest.date))),
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_size(px(12.5))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .child(c.display_name.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(11.))
+                                                .text_color(s.text_muted)
+                                                .child(short_time(c.latest.date)),
+                                        ),
                                 )
-                                .child(div().truncate().text_size(px(12.)).text_color(s.text_muted).child(c.latest.body.replace('\n', " "))),
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(12.))
+                                        .text_color(s.text_muted)
+                                        .child(c.latest.body.replace('\n', " ")),
+                                ),
                         )
-                        .when(c.unread, |e| e.child(div().size(px(7.)).rounded_full().bg(s.accent)))
+                        .when(c.unread, |e| {
+                            e.child(div().size(px(7.)).rounded_full().bg(s.accent))
+                        })
                         .on_click(move |_, _, cx| {
                             close_popover(cx);
                             crate::app::open_thread_external(tid, cx);
@@ -412,8 +521,20 @@ impl Render for Popover {
                                 .min_w_0()
                                 .flex()
                                 .flex_col()
-                                .child(div().truncate().text_size(px(12.)).font_weight(FontWeight::MEDIUM).child(format!("{} · {}", n.app_name, n.title)))
-                                .child(div().truncate().text_size(px(11.5)).text_color(s.text_muted).child(n.text.replace('\n', " "))),
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(12.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .child(format!("{} · {}", n.app_name, n.title)),
+                                )
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(11.5))
+                                        .text_color(s.text_muted)
+                                        .child(n.text.replace('\n', " ")),
+                                ),
                         )
                         .into_any_element(),
                 );
@@ -421,53 +542,84 @@ impl Render for Popover {
         }
 
         let section = |title: &str| {
-            div().px(px(16.)).pt(px(10.)).pb(px(4.)).text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(s.text_faint).child(title.to_string())
+            div()
+                .px(px(16.))
+                .pt(px(10.))
+                .pb(px(4.))
+                .text_size(px(11.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(s.text_faint)
+                .child(title.to_string())
         };
         let has_convs = !convs.is_empty();
         let has_notifs = !notifs.is_empty();
 
-        div().size_full().p(px(1.)).font_family(s.font.clone()).text_color(s.text).child(
-            div()
-                .size_full()
-                .rounded(px(14.))
-                .bg(if s.dark { hsla(0., 0., 0.13, 0.97) } else { hsla(0., 0., 0.98, 0.97) })
-                .border_1()
-                .border_color(s.hairline)
-                .overflow_hidden()
-                .flex()
-                .flex_col()
-                .child(header)
-                .child(div().h(px(1.)).bg(s.hairline))
-                .child(
-                    div()
-                        .id("pop-scroll")
-                        .flex_1()
-                        .overflow_y_scroll()
-                        .when(has_convs, |d| d.child(section("MESSAGES")).children(convs))
-                        .when(has_notifs, |d| d.child(section("NOTIFICATIONS")).children(notifs)),
-                )
-                .child(div().h(px(1.)).bg(s.hairline))
-                .child(
-                    div()
-                        .p(px(8.))
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .child(crate::app::pill("pop-open", "Open Tandem", &s, true).on_click(|_, _, cx| {
-                            close_popover(cx);
-                            crate::app::open_main(cx);
-                        }))
-                        .child(crate::app::pill("pop-notifs", "Notifications", &s, false).on_click(|_, _, cx| {
-                            close_popover(cx);
-                            crate::app::open_section(Section::Notifications, cx);
-                        }))
-                        .child(div().flex_1())
-                        .child(crate::app::icon_button("pop-settings", Icon::Settings, &s).on_click(|_, _, cx| {
-                            close_popover(cx);
-                            SettingsView::open(cx);
-                        }))
-                        .child(crate::app::icon_button("pop-quit", Icon::Power, &s).on_click(|_, _, cx| cx.quit())),
-                ),
-        )
+        div()
+            .size_full()
+            .p(px(1.))
+            .font_family(s.font.clone())
+            .text_color(s.text)
+            .child(
+                div()
+                    .size_full()
+                    .rounded(px(14.))
+                    .bg(if s.dark {
+                        hsla(0., 0., 0.13, 0.97)
+                    } else {
+                        hsla(0., 0., 0.98, 0.97)
+                    })
+                    .border_1()
+                    .border_color(s.hairline)
+                    .overflow_hidden()
+                    .flex()
+                    .flex_col()
+                    .child(header)
+                    .child(div().h(px(1.)).bg(s.hairline))
+                    .child(
+                        div()
+                            .id("pop-scroll")
+                            .flex_1()
+                            .overflow_y_scroll()
+                            .when(has_convs, |d| d.child(section("MESSAGES")).children(convs))
+                            .when(has_notifs, |d| {
+                                d.child(section("NOTIFICATIONS")).children(notifs)
+                            }),
+                    )
+                    .child(div().h(px(1.)).bg(s.hairline))
+                    .child(
+                        div()
+                            .p(px(8.))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(
+                                crate::app::pill("pop-open", "Open Tandem", &s, true).on_click(
+                                    |_, _, cx| {
+                                        close_popover(cx);
+                                        crate::app::open_main(cx);
+                                    },
+                                ),
+                            )
+                            .child(
+                                crate::app::pill("pop-notifs", "Notifications", &s, false)
+                                    .on_click(|_, _, cx| {
+                                        close_popover(cx);
+                                        crate::app::open_section(Section::Notifications, cx);
+                                    }),
+                            )
+                            .child(div().flex_1())
+                            .child(
+                                crate::app::icon_button("pop-settings", Icon::Settings, &s)
+                                    .on_click(|_, _, cx| {
+                                        close_popover(cx);
+                                        SettingsView::open(cx);
+                                    }),
+                            )
+                            .child(
+                                crate::app::icon_button("pop-quit", Icon::Power, &s)
+                                    .on_click(|_, _, cx| cx.quit()),
+                            ),
+                    ),
+            )
     }
 }

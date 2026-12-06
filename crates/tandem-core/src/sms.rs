@@ -34,7 +34,11 @@ impl MessageStore {
         let mut changed = Vec::new();
         for m in msgs {
             let t = self.threads.entry(m.thread_id).or_default();
-            let stale: Vec<(i64, i64)> = t.keys().filter(|k| k.1 == m.uid && k.0 != m.date).copied().collect();
+            let stale: Vec<(i64, i64)> = t
+                .keys()
+                .filter(|k| k.1 == m.uid && k.0 != m.date)
+                .copied()
+                .collect();
             let key = (m.date, m.uid);
             if !stale.is_empty() || t.get(&key) != Some(&m) {
                 for k in stale {
@@ -95,7 +99,8 @@ impl MessageStore {
                         }
                     }
                 }
-                let names: Vec<String> = addresses.iter().map(|a| contacts.display_name(a)).collect();
+                let names: Vec<String> =
+                    addresses.iter().map(|a| contacts.display_name(a)).collect();
                 let avatar = if addresses.len() == 1 {
                     contacts.lookup(&addresses[0]).and_then(|c| c.photo.clone())
                 } else {
@@ -103,7 +108,11 @@ impl MessageStore {
                 };
                 Some(Conversation {
                     thread_id,
-                    display_name: if names.is_empty() { "Unknown".into() } else { names.join(", ") },
+                    display_name: if names.is_empty() {
+                        "Unknown".into()
+                    } else {
+                        names.join(", ")
+                    },
                     addresses,
                     unread: !latest.read && !latest.is_outgoing(),
                     latest,
@@ -192,11 +201,19 @@ mod tests {
     #[test]
     fn conversations_sorted_with_names() {
         let mut s = MessageStore::default();
-        let changed = s.insert([msg(1, 1, 10, "old", "+14155550100"), msg(2, 2, 20, "new", "555")]);
+        let changed = s.insert([
+            msg(1, 1, 10, "old", "+14155550100"),
+            msg(2, 2, 20, "new", "555"),
+        ]);
         assert_eq!(changed.len(), 2);
         assert!(s.insert([msg(1, 1, 10, "old", "+14155550100")]).is_empty());
         let mut book = ContactBook::default();
-        book.insert(Contact { uid: "a".into(), name: "Jane".into(), phones: vec!["(415) 555-0100".into()], photo: None });
+        book.insert(Contact {
+            uid: "a".into(),
+            name: "Jane".into(),
+            phones: vec!["(415) 555-0100".into()],
+            photo: None,
+        });
         let convs = s.conversations(&book);
         assert_eq!(convs[0].thread_id, 2);
         assert_eq!(convs[1].display_name, "Jane");

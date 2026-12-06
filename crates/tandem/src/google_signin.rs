@@ -12,7 +12,8 @@
 
 use std::collections::HashMap;
 
-pub const START_URL: &str = "https://accounts.google.com/AccountChooser?continue=https://messages.google.com/web/config";
+pub const START_URL: &str =
+    "https://accounts.google.com/AccountChooser?continue=https://messages.google.com/web/config";
 
 /// Cookies libgm needs, with the domain each one must come from.
 const COOKIES: &[(&str, &str, bool)] = &[
@@ -101,7 +102,9 @@ mod webkit {
     use objc2::rc::Retained;
     use objc2::{MainThreadMarker, MainThreadOnly};
     use objc2_app_kit::{NSBackingStoreType, NSWindow, NSWindowStyleMask};
-    use objc2_foundation::{NSArray, NSHTTPCookie, NSPoint, NSRect, NSSize, NSString, NSURLRequest, NSURL};
+    use objc2_foundation::{
+        NSArray, NSHTTPCookie, NSPoint, NSRect, NSSize, NSString, NSURLRequest, NSURL,
+    };
     use objc2_web_kit::{WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
 
     use super::{pick, Poll, START_URL as START};
@@ -139,7 +142,8 @@ mod webkit {
                 let config = WKWebViewConfiguration::new(mtm);
                 config.setWebsiteDataStore(&WKWebsiteDataStore::nonPersistentDataStore(mtm));
                 let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(480., 640.));
-                let web = WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, &config);
+                let web =
+                    WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, &config);
                 web.setCustomUserAgent(Some(&NSString::from_str(USER_AGENT)));
                 let Some(url) = NSURL::URLWithString(&NSString::from_str(START)) else {
                     return false;
@@ -149,7 +153,9 @@ mod webkit {
                 let window = NSWindow::initWithContentRect_styleMask_backing_defer(
                     NSWindow::alloc(mtm),
                     frame,
-                    NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Resizable,
+                    NSWindowStyleMask::Titled
+                        | NSWindowStyleMask::Closable
+                        | NSWindowStyleMask::Resizable,
                     NSBackingStoreType::Buffered,
                     false,
                 );
@@ -158,7 +164,11 @@ mod webkit {
                 window.setContentView(Some(&web));
                 window.center();
                 window.makeKeyAndOrderFront(None);
-                *cur = Some(SignIn { window, web, jar: Jar::default() });
+                *cur = Some(SignIn {
+                    window,
+                    web,
+                    jar: Jar::default(),
+                });
             }
             true
         })
@@ -183,7 +193,11 @@ mod webkit {
             let on_messages = unsafe { s.web.URL() }
                 .and_then(|u| u.host())
                 .is_some_and(|h| h.to_string() == "messages.google.com");
-            let picked = if on_messages { pick(&s.jar.borrow()) } else { None };
+            let picked = if on_messages {
+                pick(&s.jar.borrow())
+            } else {
+                None
+            };
             if let Some(cookies) = picked {
                 s.window.close();
                 *cur = None;
@@ -194,10 +208,22 @@ mod webkit {
                 let cookies = unsafe { cookies.as_ref() };
                 *jar.borrow_mut() = cookies
                     .iter()
-                    .map(|c| (c.name().to_string(), c.value().to_string(), c.domain().to_string()))
+                    .map(|c| {
+                        (
+                            c.name().to_string(),
+                            c.value().to_string(),
+                            c.domain().to_string(),
+                        )
+                    })
                     .collect();
             });
-            unsafe { s.web.configuration().websiteDataStore().httpCookieStore().getAllCookies(&done) };
+            unsafe {
+                s.web
+                    .configuration()
+                    .websiteDataStore()
+                    .httpCookieStore()
+                    .getAllCookies(&done)
+            };
             Poll::Pending
         })
     }
@@ -229,7 +255,10 @@ mod tests {
             c("SAPISID", "sa", ".google.com"),
             c("OSID", "wrong", "myaccount.google.com"),
         ];
-        assert!(pick(&all).is_none(), "OSID must come from messages.google.com");
+        assert!(
+            pick(&all).is_none(),
+            "OSID must come from messages.google.com"
+        );
         all.push(c("OSID", "o", "messages.google.com"));
         let got = pick(&all).unwrap();
         assert_eq!(got["OSID"], "o");

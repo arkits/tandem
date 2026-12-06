@@ -69,23 +69,63 @@ impl FakePhone {
             });
         };
         let maya = CONTACTS[0].2;
-        push(1, 300, maya, "Are we still on for climbing tomorrow?", false);
+        push(
+            1,
+            300,
+            maya,
+            "Are we still on for climbing tomorrow?",
+            false,
+        );
         push(1, 295, maya, "Yes! 7pm at the usual place", true);
-        push(1, 290, maya, "Perfect. I'll bring the extra chalk bag", false);
+        push(
+            1,
+            290,
+            maya,
+            "Perfect. I'll bring the extra chalk bag",
+            false,
+        );
         push(1, 12, maya, "Running 10 min late, sorry!", false);
         let leo = CONTACTS[1].2;
-        push(2, 2000, leo, "Did you see the new Rust release notes?", false);
-        push(2, 1990, leo, "Yeah, async closures finally feel natural", true);
+        push(
+            2,
+            2000,
+            leo,
+            "Did you see the new Rust release notes?",
+            false,
+        );
+        push(
+            2,
+            1990,
+            leo,
+            "Yeah, async closures finally feel natural",
+            true,
+        );
         push(2, 60, leo, "Lunch Friday?", false);
         let mom = CONTACTS[2].2;
         push(3, 5000, mom, "Call me when you land", false);
         push(3, 4990, mom, "Landed safe ❤️", true);
-        push(3, 45, mom, "Don't forget Grandma's birthday on Sunday", false);
+        push(
+            3,
+            45,
+            mom,
+            "Don't forget Grandma's birthday on Sunday",
+            false,
+        );
         push(4, 9000, "72975", "Your verification code is 482913", false);
         for i in 0..60 {
-            push(5, 20000 - i * 60, CONTACTS[3].2, &format!("Message {i} in a long thread"), i % 3 == 0);
+            push(
+                5,
+                20000 - i * 60,
+                CONTACTS[3].2,
+                &format!("Message {i} in a long thread"),
+                i % 3 == 0,
+            );
         }
-        Arc::new(FakePhone { msgs: Mutex::new(msgs), received: Mutex::new(Vec::new()), playing: Mutex::new(true) })
+        Arc::new(FakePhone {
+            msgs: Mutex::new(msgs),
+            received: Mutex::new(Vec::new()),
+            playing: Mutex::new(true),
+        })
     }
 
     pub fn config(self: &Arc<Self>, name: &str) -> anyhow::Result<Config> {
@@ -178,12 +218,28 @@ impl FakePhone {
         core.send_packet(device_id, Self::messages_packet(&[m]));
     }
 
-    pub fn post_notification(&self, core: &Core, device_id: &str, id: &str, title: &str, text: &str) {
+    pub fn post_notification(
+        &self,
+        core: &Core,
+        device_id: &str,
+        id: &str,
+        title: &str,
+        text: &str,
+    ) {
         self.post_app_notification(core, device_id, id, "Messages", title, text, true);
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn post_app_notification(&self, core: &Core, device_id: &str, id: &str, app: &str, title: &str, text: &str, replyable: bool) {
+    pub fn post_app_notification(
+        &self,
+        core: &Core,
+        device_id: &str,
+        id: &str,
+        app: &str,
+        title: &str,
+        text: &str,
+        replyable: bool,
+    ) {
         let mut body = json!({
             "id": id, "appName": app, "title": title, "text": text,
             "ticker": format!("{title}: {text}"), "isClearable": true,
@@ -203,13 +259,19 @@ impl FakePhone {
 
     /// Packets of a type the phone has received, oldest first.
     pub fn received(&self, kind: &str) -> Vec<Packet> {
-        self.received.lock().iter().filter(|p| p.kind == kind).cloned().collect()
+        self.received
+            .lock()
+            .iter()
+            .filter(|p| p.kind == kind)
+            .cloned()
+            .collect()
     }
 
     /// Simulate a call: `event` is "ringing", "talking" or "missedCall";
     /// `cancel` ends it.
     pub fn call(&self, core: &Core, device_id: &str, event: &str, cancel: bool) {
-        let mut body = json!({ "event": event, "phoneNumber": CONTACTS[2].2, "contactName": CONTACTS[2].1 });
+        let mut body =
+            json!({ "event": event, "phoneNumber": CONTACTS[2].2, "contactName": CONTACTS[2].1 });
         if cancel {
             body["isCancel"] = json!(true);
         }
@@ -238,7 +300,13 @@ impl FakePhone {
         match p.kind.as_str() {
             "kdeconnect.mpris.request" => {
                 if p.bool("requestPlayerList") == Some(true) {
-                    core.send_packet(dev, Packet::new("kdeconnect.mpris", json!({ "playerList": ["Spotify"], "supportAlbumArtPayload": true })));
+                    core.send_packet(
+                        dev,
+                        Packet::new(
+                            "kdeconnect.mpris",
+                            json!({ "playerList": ["Spotify"], "supportAlbumArtPayload": true }),
+                        ),
+                    );
                 }
                 if p.string("player").as_deref() == Some("Spotify") {
                     match p.string("action").as_deref() {
@@ -288,7 +356,9 @@ impl FakePhone {
                 threads.sort();
                 threads.dedup();
                 for t in threads {
-                    if let Some(latest) = msgs.iter().filter(|m| m.thread == t).max_by_key(|m| m.date) {
+                    if let Some(latest) =
+                        msgs.iter().filter(|m| m.thread == t).max_by_key(|m| m.date)
+                    {
                         core.send_packet(dev, Self::messages_packet(std::slice::from_ref(latest)));
                     }
                 }
@@ -297,7 +367,10 @@ impl FakePhone {
             "kdeconnect.sms.request_conversation" => {
                 let thread = p.int("threadID").unwrap_or(-1);
                 let n = p.int("numberToRequest").unwrap_or(i64::MAX) as usize;
-                let before = p.int("rangeStartTimestamp").filter(|b| *b >= 0).unwrap_or(i64::MAX);
+                let before = p
+                    .int("rangeStartTimestamp")
+                    .filter(|b| *b >= 0)
+                    .unwrap_or(i64::MAX);
                 let mut msgs: Vec<Msg> = self
                     .msgs
                     .lock()
@@ -329,7 +402,15 @@ impl FakePhone {
                         .find(|m| crate::contacts::phone_key(&m.address) == key)
                         .map(|m| m.thread)
                         .unwrap_or(uid);
-                    let m = Msg { uid, thread, date: now_ms(), body, address: addr, sent: true, read: true };
+                    let m = Msg {
+                        uid,
+                        thread,
+                        date: now_ms(),
+                        body,
+                        address: addr,
+                        sent: true,
+                        read: true,
+                    };
                     msgs.push(m.clone());
                     m
                 };
@@ -341,7 +422,10 @@ impl FakePhone {
                 for c in CONTACTS {
                     body[c.0] = json!(1_700_000_000_000i64);
                 }
-                core.send_packet(dev, Packet::new("kdeconnect.contacts.response_uids_timestamps", body));
+                core.send_packet(
+                    dev,
+                    Packet::new("kdeconnect.contacts.response_uids_timestamps", body),
+                );
                 true
             }
             "kdeconnect.contacts.request_vcards_by_uid" => {
@@ -353,13 +437,19 @@ impl FakePhone {
                         c.1, c.2, c.0
                     ));
                 }
-                core.send_packet(dev, Packet::new("kdeconnect.contacts.response_vcards", body));
+                core.send_packet(
+                    dev,
+                    Packet::new("kdeconnect.contacts.response_vcards", body),
+                );
                 true
             }
             "kdeconnect.battery.request" => {
                 core.send_packet(
                     dev,
-                    Packet::new("kdeconnect.battery", json!({ "currentCharge": 76, "isCharging": true, "thresholdEvent": 0 })),
+                    Packet::new(
+                        "kdeconnect.battery",
+                        json!({ "currentCharge": 76, "isCharging": true, "thresholdEvent": 0 }),
+                    ),
                 );
                 core.send_packet(
                     dev,
@@ -373,10 +463,32 @@ impl FakePhone {
             "kdeconnect.notification.request" => {
                 if p.bool("request") == Some(true) {
                     self.post_notification(core, dev, "n0", "Maya Patel", "Are you close?");
-                    self.post_notification(core, dev, "n1", "Maya Patel", "Running 10 min late, sorry!");
+                    self.post_notification(
+                        core,
+                        dev,
+                        "n1",
+                        "Maya Patel",
+                        "Running 10 min late, sorry!",
+                    );
                     self.post_notification(core, dev, "n3", "Leo Martins", "Lunch Friday?");
-                    self.post_app_notification(core, dev, "n2", "Calendar", "Standup", "Starts in 15 minutes · Room 4", false);
-                    self.post_app_notification(core, dev, "n4", "Photos", "New photos added", "Weekend getaway", false);
+                    self.post_app_notification(
+                        core,
+                        dev,
+                        "n2",
+                        "Calendar",
+                        "Standup",
+                        "Starts in 15 minutes · Room 4",
+                        false,
+                    );
+                    self.post_app_notification(
+                        core,
+                        dev,
+                        "n4",
+                        "Photos",
+                        "New photos added",
+                        "Weekend getaway",
+                        false,
+                    );
                 }
                 true
             }

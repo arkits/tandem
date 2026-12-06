@@ -142,7 +142,11 @@ pub fn default_name_and_type() -> (String, String) {
             .output()
             .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
             .unwrap_or_default();
-        if batt.contains("InternalBattery") { "laptop" } else { "desktop" }
+        if batt.contains("InternalBattery") {
+            "laptop"
+        } else {
+            "desktop"
+        }
     } else {
         "desktop"
     };

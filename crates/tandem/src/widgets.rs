@@ -96,7 +96,11 @@ impl Icon {
 }
 
 pub fn icon(i: Icon, size: Pixels, color: Hsla) -> Svg {
-    svg().path(i.path()).size(size).flex_none().text_color(color)
+    svg()
+        .path(i.path())
+        .size(size)
+        .flex_none()
+        .text_color(color)
 }
 
 /// A rounded tile with a device icon, like System Settings.
@@ -140,7 +144,16 @@ pub fn battery(charge: i64, charging: bool, s: &Style) -> Div {
                 .rounded(px(3.5))
                 .border_1()
                 .border_color(s.text_muted)
-                .child(div().absolute().left(px(1.)).top(px(1.)).h(h - px(4.)).w(inner_w).rounded(px(1.5)).bg(fill))
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(1.))
+                        .top(px(1.))
+                        .h(h - px(4.))
+                        .w(inner_w)
+                        .rounded(px(1.5))
+                        .bg(fill),
+                )
                 .when(charging, |d| {
                     d.child(
                         div()
@@ -153,7 +166,13 @@ pub fn battery(charge: i64, charging: bool, s: &Style) -> Div {
                     )
                 }),
         )
-        .child(div().w(px(1.5)).h(px(4.)).rounded_r(px(1.)).bg(s.text_muted))
+        .child(
+            div()
+                .w(px(1.5))
+                .h(px(4.))
+                .rounded_r(px(1.))
+                .bg(s.text_muted),
+        )
 }
 
 /// Four-bar cellular signal glyph.
@@ -207,7 +226,12 @@ pub fn segment(id: impl Into<ElementId>, label: &str, active: bool, s: &Style) -
         .rounded(px(6.))
         .text_size(px(12.5))
         .cursor_pointer()
-        .when(active, |d| d.bg(s.content).text_color(s.text).shadow_sm().font_weight(FontWeight::MEDIUM))
+        .when(active, |d| {
+            d.bg(s.content)
+                .text_color(s.text)
+                .shadow_sm()
+                .font_weight(FontWeight::MEDIUM)
+        })
         .when(!active, |d| d.text_color(s.text_muted))
         .child(label.to_string())
 }
@@ -225,9 +249,20 @@ pub fn segmented(children: Vec<AnyElement>, s: &Style) -> Div {
 }
 
 /// Contact photo, or initials on a stable gradient.
-pub fn avatar(name: &str, photo: Option<&std::sync::Arc<Vec<u8>>>, size: Pixels, s: &Style, cx: &mut App) -> AnyElement {
+pub fn avatar(
+    name: &str,
+    photo: Option<&std::sync::Arc<Vec<u8>>>,
+    size: Pixels,
+    s: &Style,
+    cx: &mut App,
+) -> AnyElement {
     if let Some(i) = photo.and_then(|p| crate::images::image(p, cx)) {
-        return img(i).size(size).flex_none().rounded_full().object_fit(ObjectFit::Cover).into_any_element();
+        return img(i)
+            .size(size)
+            .flex_none()
+            .rounded_full()
+            .object_fit(ObjectFit::Cover)
+            .into_any_element();
     }
     let (a, b) = s.avatar_colors(name);
     let initials: String = name
@@ -246,7 +281,11 @@ pub fn avatar(name: &str, photo: Option<&std::sync::Arc<Vec<u8>>>, size: Pixels,
         .size(size)
         .flex_none()
         .rounded_full()
-        .bg(linear_gradient(180., linear_color_stop(a, 0.), linear_color_stop(b, 1.)))
+        .bg(linear_gradient(
+            180.,
+            linear_color_stop(a, 0.),
+            linear_color_stop(b, 1.),
+        ))
         .flex()
         .items_center()
         .justify_center()

@@ -16,7 +16,10 @@ pub enum Target {
     /// An SMS thread.
     Thread { device: String, thread: i64 },
     /// A mirrored phone notification; `reply_id` when it supports replies.
-    PhoneNotification { device: String, reply_id: Option<String> },
+    PhoneNotification {
+        device: String,
+        reply_id: Option<String>,
+    },
     /// A received file: clicking reveals it in Finder.
     File(PathBuf),
     /// "Your phone is ringing this Mac": clicking stops the sound.
@@ -69,7 +72,10 @@ fn decode(id: &str) -> Target {
     let parts: Vec<&str> = id.splitn(4, '|').collect();
     match parts.as_slice() {
         ["sms", _, device, thread] => match thread.parse() {
-            Ok(thread) => Target::Thread { device: device.to_string(), thread },
+            Ok(thread) => Target::Thread {
+                device: device.to_string(),
+                thread,
+            },
             Err(_) => Target::App,
         },
         ["app", _, device, reply] => Target::PhoneNotification {
@@ -97,7 +103,9 @@ pub fn notify(target: Target, title: &str, subtitle: &str, body: &str, group: &s
             esc(title),
             esc(subtitle)
         );
-        let _ = std::process::Command::new("osascript").args(["-e", &script]).spawn();
+        let _ = std::process::Command::new("osascript")
+            .args(["-e", &script])
+            .spawn();
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -203,18 +211,20 @@ mod mac {
             &NSString::from_str("Message"),
         );
         let reply_action: Retained<UNNotificationAction> = Retained::into_super(reply);
-        let with_reply = UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
-            &NSString::from_str(CATEGORY_REPLY),
-            &NSArray::from_retained_slice(&[reply_action]),
-            &NSArray::new(),
-            UNNotificationCategoryOptions::empty(),
-        );
-        let plain = UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
-            &NSString::from_str(CATEGORY_PLAIN),
-            &NSArray::new(),
-            &NSArray::new(),
-            UNNotificationCategoryOptions::empty(),
-        );
+        let with_reply =
+            UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
+                &NSString::from_str(CATEGORY_REPLY),
+                &NSArray::from_retained_slice(&[reply_action]),
+                &NSArray::new(),
+                UNNotificationCategoryOptions::empty(),
+            );
+        let plain =
+            UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
+                &NSString::from_str(CATEGORY_PLAIN),
+                &NSArray::new(),
+                &NSArray::new(),
+                UNNotificationCategoryOptions::empty(),
+            );
         center.setNotificationCategories(&NSSet::from_retained_slice(&[with_reply, plain]));
 
         let done = RcBlock::new(|granted: Bool, _err: *mut NSError| {
@@ -223,7 +233,9 @@ mod mac {
             }
         });
         center.requestAuthorizationWithOptions_completionHandler(
-            UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound | UNAuthorizationOptions::Badge,
+            UNAuthorizationOptions::Alert
+                | UNAuthorizationOptions::Sound
+                | UNAuthorizationOptions::Badge,
             &done,
         );
     }
@@ -237,8 +249,19 @@ mod mac {
         content.setBody(&NSString::from_str(body));
         content.setThreadIdentifier(&NSString::from_str(group));
         content.setSound(Some(&UNNotificationSound::defaultSound()));
-        let replyable = matches!(target, Target::Thread { .. } | Target::PhoneNotification { reply_id: Some(_), .. });
-        content.setCategoryIdentifier(&NSString::from_str(if replyable { CATEGORY_REPLY } else { CATEGORY_PLAIN }));
+        let replyable = matches!(
+            target,
+            Target::Thread { .. }
+                | Target::PhoneNotification {
+                    reply_id: Some(_),
+                    ..
+                }
+        );
+        content.setCategoryIdentifier(&NSString::from_str(if replyable {
+            CATEGORY_REPLY
+        } else {
+            CATEGORY_PLAIN
+        }));
         let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
             &NSString::from_str(&encode(target)),
             &content,
@@ -249,7 +272,8 @@ mod mac {
                 tracing::warn!("posting notification: {}", e.localizedDescription());
             }
         });
-        UNUserNotificationCenter::currentNotificationCenter().addNotificationRequest_withCompletionHandler(&request, Some(&done));
+        UNUserNotificationCenter::currentNotificationCenter()
+            .addNotificationRequest_withCompletionHandler(&request, Some(&done));
     }
 }
 
@@ -264,7 +288,9 @@ pub fn start_ringing() {
     }
     std::thread::spawn(|| {
         let started = std::time::Instant::now();
-        while RINGING.load(Ordering::SeqCst) && started.elapsed() < std::time::Duration::from_secs(60) {
+        while RINGING.load(Ordering::SeqCst)
+            && started.elapsed() < std::time::Duration::from_secs(60)
+        {
             #[cfg(target_os = "macos")]
             let played = std::process::Command::new("afplay")
                 .args(["-v", "2", "/System/Library/Sounds/Sosumi.aiff"])
@@ -307,9 +333,26 @@ fn is_mounted(dir: &Path) -> bool {
 /// Open the phone's storage in Finder. Mounts it with sshfs (macFUSE) when
 /// available, otherwise hands an sftp:// link to whatever app handles it
 /// (Cyberduck, Transmit, ForkLift…). Blocking; run it off the UI thread.
-pub fn open_phone_files(info: &tandem_core::SftpInfo, phone_name: &str, mount_root: &Path) -> Result<String, String> {
-    let safe: String = phone_name.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' { c } else { '_' }).collect();
-    let safe = if safe.trim().is_empty() { "Phone".to_string() } else { safe.trim().to_string() };
+pub fn open_phone_files(
+    info: &tandem_core::SftpInfo,
+    phone_name: &str,
+    mount_root: &Path,
+) -> Result<String, String> {
+    let safe: String = phone_name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == ' ' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let safe = if safe.trim().is_empty() {
+        "Phone".to_string()
+    } else {
+        safe.trim().to_string()
+    };
     if let Some(sshfs) = find_tool("sshfs") {
         let dir = mount_root.join(&safe);
         if !is_mounted(&dir) {
@@ -318,7 +361,14 @@ pub fn open_phone_files(info: &tandem_core::SftpInfo, phone_name: &str, mount_ro
                 .arg(format!("{}@{}:{}", info.user, info.ip, info.path))
                 .arg(&dir)
                 .args(["-p", &info.port.to_string()])
-                .args(["-o", "password_stdin", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null"])
+                .args([
+                    "-o",
+                    "password_stdin",
+                    "-o",
+                    "StrictHostKeyChecking=no",
+                    "-o",
+                    "UserKnownHostsFile=/dev/null",
+                ])
                 .args(["-o", "reconnect", "-o", &format!("volname={safe}")])
                 .stdin(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped())
@@ -330,7 +380,10 @@ pub fn open_phone_files(info: &tandem_core::SftpInfo, phone_name: &str, mount_ro
             }
             let out = child.wait_with_output().map_err(|e| e.to_string())?;
             if !out.status.success() {
-                return Err(format!("Couldn't mount the phone: {}", String::from_utf8_lossy(&out.stderr).trim()));
+                return Err(format!(
+                    "Couldn't mount the phone: {}",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                ));
             }
         }
         let _ = std::process::Command::new("open").arg(&dir).status();
@@ -338,15 +391,34 @@ pub fn open_phone_files(info: &tandem_core::SftpInfo, phone_name: &str, mount_ro
     }
     let enc = |s: &str| -> String {
         s.bytes()
-            .map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+            .map(|b| {
+                if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                    (b as char).to_string()
+                } else {
+                    format!("%{b:02X}")
+                }
+            })
             .collect()
     };
-    let url = format!("sftp://{}:{}@{}:{}{}", enc(&info.user), enc(&info.password), info.ip, info.port, info.path);
-    let opened = std::process::Command::new("open").arg(&url).status().is_ok_and(|s| s.success());
+    let url = format!(
+        "sftp://{}:{}@{}:{}{}",
+        enc(&info.user),
+        enc(&info.password),
+        info.ip,
+        info.port,
+        info.path
+    );
+    let opened = std::process::Command::new("open")
+        .arg(&url)
+        .status()
+        .is_ok_and(|s| s.success());
     if opened {
         Ok("Opened your phone's files in your SFTP app".into())
     } else {
-        Err("To browse your phone, install macFUSE and sshfs, or an SFTP app such as Cyberduck.".into())
+        Err(
+            "To browse your phone, install macFUSE and sshfs, or an SFTP app such as Cyberduck."
+                .into(),
+        )
     }
 }
 
@@ -392,9 +464,18 @@ mod tests {
     #[test]
     fn target_roundtrip() {
         for t in [
-            Target::Thread { device: "abc_123".into(), thread: 42 },
-            Target::PhoneNotification { device: "d".into(), reply_id: Some("r|with|pipes".into()) },
-            Target::PhoneNotification { device: "d".into(), reply_id: None },
+            Target::Thread {
+                device: "abc_123".into(),
+                thread: 42,
+            },
+            Target::PhoneNotification {
+                device: "d".into(),
+                reply_id: Some("r|with|pipes".into()),
+            },
+            Target::PhoneNotification {
+                device: "d".into(),
+                reply_id: None,
+            },
             Target::File("/Users/me/Downloads/a|b.jpg".into()),
             Target::StopRinging,
             Target::App,

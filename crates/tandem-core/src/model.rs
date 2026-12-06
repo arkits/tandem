@@ -140,11 +140,18 @@ impl Attachment {
             .get("encoded_thumbnail")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
-            .and_then(|s| base64::engine::general_purpose::STANDARD.decode(s.trim()).ok())
+            .and_then(|s| {
+                base64::engine::general_purpose::STANDARD
+                    .decode(s.trim())
+                    .ok()
+            })
             .map(Arc::new);
         Some(Attachment {
             part_id: o.get("part_id").and_then(value_to_i64)?,
-            mime_type: o.get("mime_type").and_then(value_to_string).unwrap_or_default(),
+            mime_type: o
+                .get("mime_type")
+                .and_then(value_to_string)
+                .unwrap_or_default(),
             unique_identifier: o
                 .get("unique_identifier")
                 .and_then(value_to_string)
@@ -200,42 +207,97 @@ pub enum Event {
     /// A device appeared, changed, or became unreachable.
     DeviceChanged(DeviceSnapshot),
     /// A device was removed from the list.
-    DeviceRemoved { device_id: String },
+    DeviceRemoved {
+        device_id: String,
+    },
     /// The peer wants to pair. Show `verification_key` and ask the user.
-    PairRequested { device_id: String, verification_key: String },
-    PairingFailed { device_id: String, reason: String },
-    Paired { device_id: String },
-    Unpaired { device_id: String },
-    Ping { device_id: String, message: Option<String> },
+    PairRequested {
+        device_id: String,
+        verification_key: String,
+    },
+    PairingFailed {
+        device_id: String,
+        reason: String,
+    },
+    Paired {
+        device_id: String,
+    },
+    Unpaired {
+        device_id: String,
+    },
+    Ping {
+        device_id: String,
+        message: Option<String>,
+    },
     /// Conversation list or thread contents changed.
-    SmsChanged { device_id: String, thread_ids: Vec<i64> },
+    SmsChanged {
+        device_id: String,
+        thread_ids: Vec<i64>,
+    },
     /// A new incoming message arrived after the initial sync.
-    SmsReceived { device_id: String, message: SmsMessage },
-    ContactsChanged { device_id: String },
-    NotificationPosted { device_id: String, notification: PhoneNotification },
-    NotificationRemoved { device_id: String, id: String },
+    SmsReceived {
+        device_id: String,
+        message: SmsMessage,
+    },
+    ContactsChanged {
+        device_id: String,
+    },
+    NotificationPosted {
+        device_id: String,
+        notification: PhoneNotification,
+    },
+    NotificationRemoved {
+        device_id: String,
+        id: String,
+    },
     /// Google Messages link state changed.
     GmChanged(GmStatus),
     /// A message could not be sent.
-    SendFailed { device_id: String, reason: String },
+    SendFailed {
+        device_id: String,
+        reason: String,
+    },
     /// The phone shared a file, link or text. Files are already saved.
-    ShareReceived { device_id: String, shared: Shared },
+    ShareReceived {
+        device_id: String,
+        shared: Shared,
+    },
     /// Progress or completion of a file transfer.
     TransferChanged(Transfer),
     /// Incoming or ongoing call on the phone.
-    Call { device_id: String, call: Call },
+    Call {
+        device_id: String,
+        call: Call,
+    },
     /// The phone asked this computer to ring.
-    FindMyDevice { device_id: String },
+    FindMyDevice {
+        device_id: String,
+    },
     /// The phone's media players changed.
-    MediaChanged { device_id: String },
+    MediaChanged {
+        device_id: String,
+    },
     /// The phone sent its clipboard (already applied through `Desktop`).
-    ClipboardReceived { device_id: String, text: String },
+    ClipboardReceived {
+        device_id: String,
+        text: String,
+    },
     /// Answer to `Core::browse_files`.
-    SftpReady { device_id: String, result: Result<SftpInfo, String> },
+    SftpReady {
+        device_id: String,
+        result: Result<SftpInfo, String>,
+    },
     /// A full-size MMS attachment was downloaded (see `Core::request_attachment`).
-    AttachmentReady { device_id: String, unique_identifier: String, path: std::path::PathBuf },
+    AttachmentReady {
+        device_id: String,
+        unique_identifier: String,
+        path: std::path::PathBuf,
+    },
     /// The phone ran one of this computer's commands.
-    CommandRun { device_id: String, name: String },
+    CommandRun {
+        device_id: String,
+        name: String,
+    },
     /// Free-form diagnostics.
     Log(String),
 }
@@ -272,7 +334,11 @@ impl GmStatus {
     pub fn linked(&self) -> bool {
         matches!(
             self.state,
-            GmState::Connecting | GmState::Connected | GmState::Reconnecting | GmState::PhoneOffline | GmState::Error
+            GmState::Connecting
+                | GmState::Connected
+                | GmState::Reconnecting
+                | GmState::PhoneOffline
+                | GmState::Error
         )
     }
 }
@@ -283,7 +349,9 @@ impl GmStatus {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Shared {
     /// A file, already saved to the downloads folder.
-    File { path: std::path::PathBuf },
+    File {
+        path: std::path::PathBuf,
+    },
     Url(String),
     Text(String),
 }

@@ -159,7 +159,8 @@ impl Default for Config {
 
 impl Config {
     pub fn default_data_dir() -> Option<PathBuf> {
-        directories::ProjectDirs::from("dev", "Tandem", "Tandem").map(|d| d.data_dir().to_path_buf())
+        directories::ProjectDirs::from("dev", "Tandem", "Tandem")
+            .map(|d| d.data_dir().to_path_buf())
     }
 }
 
@@ -285,7 +286,12 @@ impl Core {
                 )?
             }
         };
-        let trust = TrustStore::load(config.data_dir.as_ref().map(|d| d.join("trusted_devices.json")));
+        let trust = TrustStore::load(
+            config
+                .data_dir
+                .as_ref()
+                .map(|d| d.join("trusted_devices.json")),
+        );
 
         let (tx, rx) = async_channel::unbounded();
         let mut devices = HashMap::new();
@@ -323,7 +329,10 @@ impl Core {
             }
         }
 
-        let desktop = config.desktop.clone().unwrap_or_else(|| Arc::new(NoDesktop));
+        let desktop = config
+            .desktop
+            .clone()
+            .unwrap_or_else(|| Arc::new(NoDesktop));
         let inner = Arc::new(Inner {
             server_tls: tls::server_config(&identity)?,
             client_tls: tls::client_config(&identity)?,
@@ -446,12 +455,17 @@ impl Core {
 
     /// Broadcast our identity and poke every address we know about.
     pub fn refresh_discovery(&self) {
-        let Some(sock) = self.inner.udp.lock().clone() else { return };
+        let Some(sock) = self.inner.udp.lock().clone() else {
+            return;
+        };
         let line = self.udp_identity().to_line();
         let port = self.inner.config.udp_port;
         let targets: Vec<SocketAddr> = {
             let st = self.inner.state.lock();
-            st.known_addrs.values().map(|a| SocketAddr::new(a.ip(), port)).collect()
+            st.known_addrs
+                .values()
+                .map(|a| SocketAddr::new(a.ip(), port))
+                .collect()
         };
         self.inner.rt.spawn(async move {
             let _ = sock.send_to(&line, (Ipv4Addr::BROADCAST, port)).await;
@@ -470,7 +484,10 @@ impl Core {
             let needed = {
                 let st = self.inner.state.lock();
                 st.devices.values().all(|d| d.link.is_none())
-                    || st.devices.values().any(|d| d.pair_state == PairState::Paired && d.link.is_none())
+                    || st
+                        .devices
+                        .values()
+                        .any(|d| d.pair_state == PairState::Paired && d.link.is_none())
             };
             if needed {
                 self.refresh_discovery();
@@ -489,18 +506,24 @@ impl Core {
                     continue;
                 }
             };
-            let Ok(p) = Packet::parse(&buf[..n]) else { continue };
+            let Ok(p) = Packet::parse(&buf[..n]) else {
+                continue;
+            };
             if p.kind != "kdeconnect.identity" {
                 continue;
             }
-            let Some(id) = p.string("deviceId") else { continue };
+            let Some(id) = p.string("deviceId") else {
+                continue;
+            };
             if id == self.inner.identity.device_id || !is_valid_device_id(&id) {
                 continue;
             }
             if p.int("protocolVersion").unwrap_or(0) < 8 {
                 continue;
             }
-            let Some(port) = p.int("tcpPort").and_then(|p| u16::try_from(p).ok()) else { continue };
+            let Some(port) = p.int("tcpPort").and_then(|p| u16::try_from(p).ok()) else {
+                continue;
+            };
             self.connect_to(SocketAddr::new(from.ip(), port), Some(id));
         }
     }
@@ -530,16 +553,24 @@ impl Core {
         self.inner.rt.spawn(async move {
             while let Ok(ev) = rx.recv_async().await {
                 if let mdns_sd::ServiceEvent::ServiceResolved(svc) = ev {
-                    let Some(peer) = svc.get_property_val_str("id").map(str::to_string) else { continue };
+                    let Some(peer) = svc.get_property_val_str("id").map(str::to_string) else {
+                        continue;
+                    };
                     if peer == core.inner.identity.device_id || !is_valid_device_id(&peer) {
                         continue;
                     }
-                    let proto: i64 = svc.get_property_val_str("protocol").and_then(|p| p.parse().ok()).unwrap_or(0);
+                    let proto: i64 = svc
+                        .get_property_val_str("protocol")
+                        .and_then(|p| p.parse().ok())
+                        .unwrap_or(0);
                     if proto < 8 {
                         continue;
                     }
                     if let Some(ip) = svc.get_addresses_v4().into_iter().next() {
-                        core.connect_to(SocketAddr::new(IpAddr::V4(ip), svc.get_port()), Some(peer));
+                        core.connect_to(
+                            SocketAddr::new(IpAddr::V4(ip), svc.get_port()),
+                            Some(peer),
+                        );
                     }
                 }
             }
@@ -567,7 +598,12 @@ impl Core {
                 // dialing us at the same moment. Retry once if still not connected.
                 tokio::time::sleep(Duration::from_millis(1500)).await;
                 let connected = device_id.as_ref().is_some_and(|id| {
-                    core.inner.state.lock().devices.get(id).is_some_and(|d| d.link.is_some())
+                    core.inner
+                        .state
+                        .lock()
+                        .devices
+                        .get(id)
+                        .is_some_and(|d| d.link.is_some())
                 });
                 if !connected {
                     r = core.connect_outgoing(addr, device_id.as_deref()).await;
@@ -584,7 +620,11 @@ impl Core {
         });
     }
 
-    async fn connect_outgoing(&self, addr: SocketAddr, expected: Option<&str>) -> anyhow::Result<()> {
+    async fn connect_outgoing(
+        &self,
+        addr: SocketAddr,
+        expected: Option<&str>,
+    ) -> anyhow::Result<()> {
         let mut tcp = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(addr))
             .await
             .context("connect timeout")??;
@@ -601,7 +641,8 @@ impl Core {
             body["targetDeviceId"] = json!(target);
             body["targetProtocolVersion"] = json!(PROTOCOL_VERSION);
         }
-        tcp.write_all(&Packet::new("kdeconnect.identity", body).to_line()).await?;
+        tcp.write_all(&Packet::new("kdeconnect.identity", body).to_line())
+            .await?;
 
         // Inverted roles: the TCP client is the TLS server.
         let acceptor = TlsAcceptor::from(self.inner.server_tls.clone());
@@ -621,7 +662,8 @@ impl Core {
                 bail!("certificate is for {peer_id}, expected {e}");
             }
         }
-        self.finish_link(Box::new(tls), addr, peer_id, PROTOCOL_VERSION, cert).await
+        self.finish_link(Box::new(tls), addr, peer_id, PROTOCOL_VERSION, cert)
+            .await
     }
 
     async fn accept_loop(self, listener: TcpListener) {
@@ -645,9 +687,10 @@ impl Core {
 
     async fn handle_incoming(&self, mut tcp: TcpStream, addr: SocketAddr) -> anyhow::Result<()> {
         tcp.set_nodelay(true).ok();
-        let line = tokio::time::timeout(Duration::from_secs(5), read_plain_line(&mut tcp, 16 * 1024))
-            .await
-            .context("identity timeout")??;
+        let line =
+            tokio::time::timeout(Duration::from_secs(5), read_plain_line(&mut tcp, 16 * 1024))
+                .await
+                .context("identity timeout")??;
         let hello = Packet::parse(&line)?;
         if hello.kind != "kdeconnect.identity" {
             bail!("expected identity, got {}", hello.kind);
@@ -685,7 +728,8 @@ impl Core {
             .and_then(|c| c.first())
             .map(|c| c.to_vec())
             .ok_or_else(|| anyhow!("peer sent no certificate"))?;
-        self.finish_link(Box::new(tls), addr, peer_id, pv, cert).await
+        self.finish_link(Box::new(tls), addr, peer_id, pv, cert)
+            .await
     }
 
     async fn finish_link(
@@ -703,7 +747,9 @@ impl Core {
         let trusted = self.inner.state.lock().trust.devices.get(&peer_id).cloned();
         if let Some(t) = &trusted {
             if t.cert_der() != cert {
-                bail!("certificate of paired device {peer_id} changed; refusing (unpair to re-pair)");
+                bail!(
+                    "certificate of paired device {peer_id} changed; refusing (unpair to re-pair)"
+                );
             }
         }
 
@@ -715,7 +761,9 @@ impl Core {
             .context("encrypted identity timeout")??
             .ok_or_else(|| anyhow!("closed before identity"))?;
         let ident = Packet::parse(&line)?;
-        if ident.kind != "kdeconnect.identity" || ident.string("deviceId").as_deref() != Some(&peer_id) {
+        if ident.kind != "kdeconnect.identity"
+            || ident.string("deviceId").as_deref() != Some(&peer_id)
+        {
             bail!("encrypted identity does not match");
         }
         let their_pv = ident.int("protocolVersion").unwrap_or(0);
@@ -730,8 +778,12 @@ impl Core {
             let mut st = self.inner.state.lock();
             st.known_addrs.insert(peer_id.clone(), addr);
             let is_trusted = st.trust.devices.contains_key(&peer_id);
-            let dev = st.devices.entry(peer_id.clone()).or_insert_with(|| Dev::new(&peer_id));
-            dev.name = crate::identity::filter_name(&ident.string("deviceName").unwrap_or_default());
+            let dev = st
+                .devices
+                .entry(peer_id.clone())
+                .or_insert_with(|| Dev::new(&peer_id));
+            dev.name =
+                crate::identity::filter_name(&ident.string("deviceName").unwrap_or_default());
             if dev.name.is_empty() {
                 dev.name = peer_id.clone();
             }
@@ -740,8 +792,16 @@ impl Core {
             dev.incoming = ident.string_list("incomingCapabilities");
             dev.outgoing = ident.string_list("outgoingCapabilities");
             dev.cert_der = cert.clone();
-            dev.link = Some(Link { id: link_id, tx, addr });
-            dev.pair_state = if is_trusted { PairState::Paired } else { PairState::NotPaired };
+            dev.link = Some(Link {
+                id: link_id,
+                tx,
+                addr,
+            });
+            dev.pair_state = if is_trusted {
+                PairState::Paired
+            } else {
+                PairState::NotPaired
+            };
             paired_now = is_trusted;
             if let Some(t) = st.trust.devices.get_mut(&peer_id) {
                 t.last_address = Some(addr.ip().to_string());
@@ -784,7 +844,10 @@ impl Core {
             match st.devices.get_mut(&peer_id) {
                 Some(d) if d.link.as_ref().is_some_and(|l| l.id == link_id) => {
                     d.link = None;
-                    if matches!(d.pair_state, PairState::Requested | PairState::RequestedByPeer) {
+                    if matches!(
+                        d.pair_state,
+                        PairState::Requested | PairState::RequestedByPeer
+                    ) {
                         d.pair_state = PairState::NotPaired;
                     }
                     true
@@ -861,8 +924,13 @@ impl Core {
                     .and_then(|m| m.values().next())
                     .map(|v| {
                         (
-                            v.get("signalStrength").and_then(crate::packet::value_to_i64).unwrap_or(0),
-                            v.get("networkType").and_then(Value::as_str).unwrap_or("").to_string(),
+                            v.get("signalStrength")
+                                .and_then(crate::packet::value_to_i64)
+                                .unwrap_or(0),
+                            v.get("networkType")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string(),
                         )
                     });
                 self.with_dev(device_id, |d| d.signal = sig);
@@ -872,17 +940,26 @@ impl Core {
             "kdeconnect.contacts.response_uids_timestamps" => {
                 // Only fetch vCards that are new or changed since our cache.
                 let uids = p.string_list("uids");
-                let listed: HashMap<String, i64> =
-                    uids.iter().map(|u| (u.clone(), p.int(u).unwrap_or(0))).collect();
+                let listed: HashMap<String, i64> = uids
+                    .iter()
+                    .map(|u| (u.clone(), p.int(u).unwrap_or(0)))
+                    .collect();
                 let (wanted, removed) = self
                     .with_dev(device_id, |d| {
                         let wanted: Vec<String> = listed
                             .iter()
-                            .filter(|(u, ts)| d.contact_ts.get(*u) != Some(ts) || !d.contacts.contacts.contains_key(*u))
+                            .filter(|(u, ts)| {
+                                d.contact_ts.get(*u) != Some(ts)
+                                    || !d.contacts.contacts.contains_key(*u)
+                            })
                             .map(|(u, _)| u.clone())
                             .collect();
-                        let removed: Vec<String> =
-                            d.contact_ts.keys().filter(|u| !listed.contains_key(*u)).cloned().collect();
+                        let removed: Vec<String> = d
+                            .contact_ts
+                            .keys()
+                            .filter(|u| !listed.contains_key(*u))
+                            .cloned()
+                            .collect();
                         for u in &removed {
                             d.contacts.remove(u);
                         }
@@ -896,7 +973,12 @@ impl Core {
                 if let Some(db) = &self.inner.db {
                     let _ = db.delete_contacts(device_id, &removed);
                 }
-                self.log(format!("contacts: {} listed, {} to fetch, {} removed", listed.len(), wanted.len(), removed.len()));
+                self.log(format!(
+                    "contacts: {} listed, {} to fetch, {} removed",
+                    listed.len(),
+                    wanted.len(),
+                    removed.len()
+                ));
                 if !wanted.is_empty() {
                     // Remember the new timestamps for when the vCards arrive.
                     self.with_dev(device_id, |d| {
@@ -904,7 +986,11 @@ impl Core {
                             d.contact_ts.insert(u.clone(), listed[u]);
                         }
                     });
-                    self.send(device_id, "kdeconnect.contacts.request_vcards_by_uid", json!({ "uids": wanted }));
+                    self.send(
+                        device_id,
+                        "kdeconnect.contacts.request_vcards_by_uid",
+                        json!({ "uids": wanted }),
+                    );
                 }
             }
             "kdeconnect.contacts.response_vcards" => {
@@ -932,8 +1018,13 @@ impl Core {
                     }
                 }
                 self.log(format!("received {n} contacts"));
-                self.emit(Event::ContactsChanged { device_id: device_id.into() });
-                self.emit(Event::SmsChanged { device_id: device_id.into(), thread_ids: vec![] });
+                self.emit(Event::ContactsChanged {
+                    device_id: device_id.into(),
+                });
+                self.emit(Event::SmsChanged {
+                    device_id: device_id.into(),
+                    thread_ids: vec![],
+                });
             }
             "kdeconnect.notification" => self.handle_notification(device_id, addr, &p),
             _ if self.handle_plugin(device_id, addr, &p) => {}
@@ -946,16 +1037,29 @@ impl Core {
     }
 
     fn handle_sms(&self, device_id: &str, p: &Packet) {
-        let raw = p.body.get("messages").and_then(Value::as_array).cloned().unwrap_or_default();
+        let raw = p
+            .body
+            .get("messages")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         let msgs: Vec<SmsMessage> = raw.iter().filter_map(SmsMessage::from_json).collect();
         if msgs.len() != raw.len() {
             let keys: Vec<String> = raw
                 .iter()
                 .filter(|v| SmsMessage::from_json(v).is_none())
                 .take(3)
-                .map(|v| v.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>().join(",")).unwrap_or_default())
+                .map(|v| {
+                    v.as_object()
+                        .map(|o| o.keys().cloned().collect::<Vec<_>>().join(","))
+                        .unwrap_or_default()
+                })
                 .collect();
-            self.log(format!("sms: dropped {} of {} messages; keys: {keys:?}", raw.len() - msgs.len(), raw.len()));
+            self.log(format!(
+                "sms: dropped {} of {} messages; keys: {keys:?}",
+                raw.len() - msgs.len(),
+                raw.len()
+            ));
         }
         tracing::debug!(count = msgs.len(), threads = ?msgs.iter().map(|m| m.thread_id).collect::<std::collections::BTreeSet<_>>(), "sms packet");
         if msgs.is_empty() {
@@ -966,15 +1070,26 @@ impl Core {
                 let had_any = !d.messages.is_empty();
                 let newest_before: HashMap<i64, i64> = msgs
                     .iter()
-                    .map(|m| (m.thread_id, d.messages.thread(m.thread_id).last().map_or(0, |x| x.date)))
+                    .map(|m| {
+                        (
+                            m.thread_id,
+                            d.messages.thread(m.thread_id).last().map_or(0, |x| x.date),
+                        )
+                    })
                     .collect();
                 let changed = d.messages.insert(msgs.clone());
                 // A single message newer than everything in its thread, after the initial
                 // sync has settled, is a live incoming message.
-                let settled = d.synced_at.is_some_and(|t| t.elapsed() >= self.inner.config.sync_settle);
+                let settled = d
+                    .synced_at
+                    .is_some_and(|t| t.elapsed() >= self.inner.config.sync_settle);
                 let fresh: Vec<SmsMessage> = if had_any && settled && msgs.len() == 1 {
                     msgs.iter()
-                        .filter(|m| !m.is_outgoing() && m.date > newest_before[&m.thread_id] && !changed.is_empty())
+                        .filter(|m| {
+                            !m.is_outgoing()
+                                && m.date > newest_before[&m.thread_id]
+                                && !changed.is_empty()
+                        })
                         .cloned()
                         .collect()
                 } else {
@@ -989,14 +1104,20 @@ impl Core {
                     tracing::warn!("saving messages: {e:#}");
                 }
             }
-            self.emit(Event::SmsChanged { device_id: device_id.into(), thread_ids: changed });
+            self.emit(Event::SmsChanged {
+                device_id: device_id.into(),
+                thread_ids: changed,
+            });
         }
         if !fresh.is_empty() && self.gm_applies(device_id) {
             // Google Messages announces new messages for this phone itself.
             return;
         }
         for m in fresh {
-            self.emit(Event::SmsReceived { device_id: device_id.into(), message: m });
+            self.emit(Event::SmsReceived {
+                device_id: device_id.into(),
+                message: m,
+            });
         }
     }
 
@@ -1004,14 +1125,21 @@ impl Core {
         let Some(id) = p.string("id") else { return };
         if p.bool("isCancel").unwrap_or(false) {
             self.with_dev(device_id, |d| d.notifications.retain(|n| n.id != id));
-            self.emit(Event::NotificationRemoved { device_id: device_id.into(), id });
+            self.emit(Event::NotificationRemoved {
+                device_id: device_id.into(),
+                id,
+            });
             return;
         }
         let actions = p
             .body
             .get("actions")
             .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            })
             .unwrap_or_default();
         let n = PhoneNotification {
             id: id.clone(),
@@ -1028,7 +1156,11 @@ impl Core {
         };
         let existing_icon = self
             .with_dev(device_id, |d| {
-                let icon = d.notifications.iter().find(|x| x.id == id).and_then(|x| x.icon.clone());
+                let icon = d
+                    .notifications
+                    .iter()
+                    .find(|x| x.id == id)
+                    .and_then(|x| x.icon.clone());
                 d.notifications.retain(|x| x.id != id);
                 let mut n = n.clone();
                 n.icon = icon.clone();
@@ -1038,7 +1170,10 @@ impl Core {
             .flatten();
         let mut posted = n.clone();
         posted.icon = existing_icon.clone();
-        self.emit(Event::NotificationPosted { device_id: device_id.into(), notification: posted });
+        self.emit(Event::NotificationPosted {
+            device_id: device_id.into(),
+            notification: posted,
+        });
 
         if existing_icon.is_none() {
             if let (Some(port), Some(size)) = (p.payload_port(), p.payload_size) {
@@ -1059,7 +1194,10 @@ impl Core {
                             if let Some(mut n) = updated {
                                 // Icon-only update: mark silent so UIs do not re-alert.
                                 n.silent = true;
-                                core.emit(Event::NotificationPosted { device_id, notification: n });
+                                core.emit(Event::NotificationPosted {
+                                    device_id,
+                                    notification: n,
+                                });
                             }
                         }
                         Err(e) => core.log(format!("icon download failed: {e:#}")),
@@ -1073,7 +1211,8 @@ impl Core {
         if !(0..=MAX_PAYLOAD_BYTES).contains(&size) {
             bail!("payload size {size} out of range");
         }
-        let tcp = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect((ip, port))).await??;
+        let tcp =
+            tokio::time::timeout(Duration::from_secs(5), TcpStream::connect((ip, port))).await??;
         let connector = TlsConnector::from(self.inner.client_tls.clone());
         let mut tls = connector
             .connect(rustls::pki_types::ServerName::IpAddress(ip.into()), tcp)
@@ -1092,7 +1231,12 @@ impl Core {
 
     /// Send a packet with a binary payload. Opens a TLS listener on 1739-1764
     /// and serves `data` once to the receiver.
-    pub fn send_with_payload(&self, device_id: &str, mut p: Packet, data: Vec<u8>) -> anyhow::Result<()> {
+    pub fn send_with_payload(
+        &self,
+        device_id: &str,
+        mut p: Packet,
+        data: Vec<u8>,
+    ) -> anyhow::Result<()> {
         let _g = self.inner.rt.enter();
         let mut listener = None;
         for port in 1739..=1764u16 {
@@ -1131,7 +1275,9 @@ impl Core {
 
     fn handle_pair(&self, device_id: &str, p: &Packet) {
         let wants = p.bool("pair").unwrap_or(false);
-        let state = self.with_dev(device_id, |d| d.pair_state).unwrap_or(PairState::NotPaired);
+        let state = self
+            .with_dev(device_id, |d| d.pair_state)
+            .unwrap_or(PairState::NotPaired);
         if wants {
             match state {
                 PairState::Requested => self.pairing_done(device_id),
@@ -1140,7 +1286,9 @@ impl Core {
                 PairState::Paired | PairState::NotPaired => {
                     if state == PairState::Paired {
                         self.forget(device_id);
-                        self.emit(Event::Unpaired { device_id: device_id.into() });
+                        self.emit(Event::Unpaired {
+                            device_id: device_id.into(),
+                        });
                     }
                     let Some(ts) = p.int("timestamp") else { return };
                     if (ts - now_secs()).abs() > ALLOWED_CLOCK_SKEW_SECS {
@@ -1176,7 +1324,9 @@ impl Core {
                 }
                 PairState::Paired => {
                     self.forget(device_id);
-                    self.emit(Event::Unpaired { device_id: device_id.into() });
+                    self.emit(Event::Unpaired {
+                        device_id: device_id.into(),
+                    });
                     self.emit_device(device_id);
                 }
             }
@@ -1199,7 +1349,10 @@ impl Core {
                 })
                 .unwrap_or(false);
             if timed_out {
-                core.emit(Event::PairingFailed { device_id: id.clone(), reason: "Timed out".into() });
+                core.emit(Event::PairingFailed {
+                    device_id: id.clone(),
+                    reason: "Timed out".into(),
+                });
                 core.emit_device(&id);
             }
         });
@@ -1208,7 +1361,9 @@ impl Core {
     fn pairing_done(&self, device_id: &str) {
         {
             let mut st = self.inner.state.lock();
-            let Some(d) = st.devices.get_mut(device_id) else { return };
+            let Some(d) = st.devices.get_mut(device_id) else {
+                return;
+            };
             d.pair_state = PairState::Paired;
             let t = TrustedDevice {
                 name: d.name.clone(),
@@ -1220,7 +1375,9 @@ impl Core {
             st.trust.devices.insert(device_id.to_string(), t);
             st.trust.save();
         }
-        self.emit(Event::Paired { device_id: device_id.into() });
+        self.emit(Event::Paired {
+            device_id: device_id.into(),
+        });
         self.emit_device(device_id);
         self.on_paired_connected(device_id);
     }
@@ -1250,7 +1407,9 @@ impl Core {
         }
         self.forget(device_id);
         self.inner.state.lock().devices.remove(device_id);
-        self.emit(Event::DeviceRemoved { device_id: device_id.into() });
+        self.emit(Event::DeviceRemoved {
+            device_id: device_id.into(),
+        });
     }
 
     fn on_paired_connected(&self, device_id: &str) {
@@ -1259,19 +1418,37 @@ impl Core {
             return;
         }
         self.with_dev(device_id, |d| d.synced_at = Some(std::time::Instant::now()));
-        let outgoing = self.with_dev(device_id, |d| d.outgoing.clone()).unwrap_or_default();
+        let outgoing = self
+            .with_dev(device_id, |d| d.outgoing.clone())
+            .unwrap_or_default();
         let has = |c: &str| outgoing.iter().any(|x| x == c);
         if has("kdeconnect.battery") {
-            self.send(device_id, "kdeconnect.battery.request", json!({ "request": true }));
+            self.send(
+                device_id,
+                "kdeconnect.battery.request",
+                json!({ "request": true }),
+            );
         }
         if has("kdeconnect.connectivity_report") {
-            self.send(device_id, "kdeconnect.connectivity_report.request", json!({}));
+            self.send(
+                device_id,
+                "kdeconnect.connectivity_report.request",
+                json!({}),
+            );
         }
         if has("kdeconnect.notification") {
-            self.send(device_id, "kdeconnect.notification.request", json!({ "request": true }));
+            self.send(
+                device_id,
+                "kdeconnect.notification.request",
+                json!({ "request": true }),
+            );
         }
         if has("kdeconnect.contacts.response_uids_timestamps") {
-            self.send(device_id, "kdeconnect.contacts.request_all_uids_timestamps", json!({}));
+            self.send(
+                device_id,
+                "kdeconnect.contacts.request_all_uids_timestamps",
+                json!({}),
+            );
         }
         if has("kdeconnect.sms.messages") {
             self.send(device_id, "kdeconnect.sms.request_conversations", json!({}));
@@ -1286,8 +1463,15 @@ impl Core {
             _ => return,
         }
         let ts = now_secs();
-        if !self.send(device_id, "kdeconnect.pair", json!({ "pair": true, "timestamp": ts })) {
-            self.emit(Event::PairingFailed { device_id: device_id.into(), reason: "Device not reachable".into() });
+        if !self.send(
+            device_id,
+            "kdeconnect.pair",
+            json!({ "pair": true, "timestamp": ts }),
+        ) {
+            self.emit(Event::PairingFailed {
+                device_id: device_id.into(),
+                reason: "Device not reachable".into(),
+            });
             return;
         }
         self.with_dev(device_id, |d| {
@@ -1316,7 +1500,9 @@ impl Core {
     pub fn unpair(&self, device_id: &str) {
         self.send(device_id, "kdeconnect.pair", json!({ "pair": false }));
         self.forget(device_id);
-        self.emit(Event::Unpaired { device_id: device_id.into() });
+        self.emit(Event::Unpaired {
+            device_id: device_id.into(),
+        });
         self.emit_device(device_id);
     }
 
@@ -1342,7 +1528,13 @@ impl Core {
     }
 
     /// Request messages of a thread. With `before`, asks for messages older than that timestamp.
-    pub fn request_thread(&self, device_id: &str, thread_id: i64, before: Option<i64>, count: i64) -> bool {
+    pub fn request_thread(
+        &self,
+        device_id: &str,
+        thread_id: i64,
+        before: Option<i64>,
+        count: i64,
+    ) -> bool {
         if self.gm_applies(device_id) {
             if before.is_none() {
                 self.gm_mark_read(thread_id);
@@ -1361,13 +1553,21 @@ impl Core {
         if self.gm_applies(device_id) {
             return self.gm_request_thread(thread_id, true, count);
         }
-        let oldest = self.with_dev(device_id, |d| d.messages.oldest_date(thread_id)).flatten();
+        let oldest = self
+            .with_dev(device_id, |d| d.messages.oldest_date(thread_id))
+            .flatten();
         self.request_thread(device_id, thread_id, oldest, count)
     }
 
     /// Send a text. Goes through Google Messages (SMS or RCS, as the phone decides)
     /// when that is linked for this device, otherwise KDE Connect SMS.
-    pub fn send_sms(&self, device_id: &str, addresses: &[String], body: &str, sub_id: Option<i64>) -> bool {
+    pub fn send_sms(
+        &self,
+        device_id: &str,
+        addresses: &[String],
+        body: &str,
+        sub_id: Option<i64>,
+    ) -> bool {
         if self.gm_applies(device_id) {
             return self.gm_send_text(addresses, body);
         }
@@ -1381,13 +1581,24 @@ impl Core {
     }
 
     pub fn request_notifications(&self, device_id: &str) -> bool {
-        self.send(device_id, "kdeconnect.notification.request", json!({ "request": true }))
+        self.send(
+            device_id,
+            "kdeconnect.notification.request",
+            json!({ "request": true }),
+        )
     }
 
     pub fn dismiss_notification(&self, device_id: &str, id: &str) -> bool {
         self.with_dev(device_id, |d| d.notifications.retain(|n| n.id != id));
-        self.emit(Event::NotificationRemoved { device_id: device_id.into(), id: id.into() });
-        self.send(device_id, "kdeconnect.notification.request", json!({ "cancel": id }))
+        self.emit(Event::NotificationRemoved {
+            device_id: device_id.into(),
+            id: id.into(),
+        });
+        self.send(
+            device_id,
+            "kdeconnect.notification.request",
+            json!({ "cancel": id }),
+        )
     }
 
     pub fn reply_notification(&self, device_id: &str, reply_id: &str, message: &str) -> bool {
@@ -1399,7 +1610,11 @@ impl Core {
     }
 
     pub fn notification_action(&self, device_id: &str, id: &str, action: &str) -> bool {
-        self.send(device_id, "kdeconnect.notification.action", json!({ "key": id, "action": action }))
+        self.send(
+            device_id,
+            "kdeconnect.notification.action",
+            json!({ "key": id, "action": action }),
+        )
     }
 
     // ---------------------------------------------------------------- queries
@@ -1407,7 +1622,8 @@ impl Core {
     fn snapshot(&self, d: &Dev) -> DeviceSnapshot {
         let verification_key = match d.pair_state {
             PairState::Requested | PairState::RequestedByPeer => {
-                tls::verification_key(&self.inner.identity.cert_der, &d.cert_der, d.pair_timestamp).ok()
+                tls::verification_key(&self.inner.identity.cert_der, &d.cert_der, d.pair_timestamp)
+                    .ok()
             }
             _ => None,
         };
@@ -1439,7 +1655,13 @@ impl Core {
     pub fn devices(&self) -> Vec<DeviceSnapshot> {
         let st = self.inner.state.lock();
         let mut v: Vec<_> = st.devices.values().map(|d| self.snapshot(d)).collect();
-        v.sort_by(|a, b| (b.pair_state == PairState::Paired, b.reachable, &a.name).cmp(&(a.pair_state == PairState::Paired, a.reachable, &b.name)));
+        v.sort_by(|a, b| {
+            (b.pair_state == PairState::Paired, b.reachable, &a.name).cmp(&(
+                a.pair_state == PairState::Paired,
+                a.reachable,
+                &b.name,
+            ))
+        });
         v
     }
 
@@ -1463,33 +1685,43 @@ impl Core {
         if self.gm_applies(device_id) {
             return self.gm_with_store(|s| s.thread(thread_id));
         }
-        self.with_dev(device_id, |d| d.messages.thread(thread_id)).unwrap_or_default()
+        self.with_dev(device_id, |d| d.messages.thread(thread_id))
+            .unwrap_or_default()
     }
 
     pub fn thread_len(&self, device_id: &str, thread_id: i64) -> usize {
         if self.gm_applies(device_id) {
             return self.gm_with_store(|s| s.thread_len(thread_id));
         }
-        self.with_dev(device_id, |d| d.messages.thread_len(thread_id)).unwrap_or(0)
+        self.with_dev(device_id, |d| d.messages.thread_len(thread_id))
+            .unwrap_or(0)
     }
 
     pub fn search_messages(&self, device_id: &str, query: &str, limit: usize) -> Vec<SmsMessage> {
         if self.gm_applies(device_id) {
             return self.gm_with_store(|s| s.search(query, limit));
         }
-        self.with_dev(device_id, |d| d.messages.search(query, limit)).unwrap_or_default()
+        self.with_dev(device_id, |d| d.messages.search(query, limit))
+            .unwrap_or_default()
     }
 
     pub fn contact_name(&self, device_id: &str, address: &str) -> String {
-        let known = self.with_dev(device_id, |d| d.contacts.lookup(address).map(|c| c.name.clone())).flatten().filter(|n| !n.is_empty());
+        let known = self
+            .with_dev(device_id, |d| {
+                d.contacts.lookup(address).map(|c| c.name.clone())
+            })
+            .flatten()
+            .filter(|n| !n.is_empty());
         known
             .or_else(|| self.gm_name(address))
             .unwrap_or_else(|| address.to_string())
     }
 
     pub fn contact_photo(&self, device_id: &str, address: &str) -> Option<Arc<Vec<u8>>> {
-        self.with_dev(device_id, |d| d.contacts.lookup(address).and_then(|c| c.photo.clone()))
-            .flatten()
+        self.with_dev(device_id, |d| {
+            d.contacts.lookup(address).and_then(|c| c.photo.clone())
+        })
+        .flatten()
     }
 
     pub fn contacts(&self, device_id: &str) -> Vec<Contact> {
@@ -1502,7 +1734,8 @@ impl Core {
     }
 
     pub fn notifications(&self, device_id: &str) -> Vec<PhoneNotification> {
-        self.with_dev(device_id, |d| d.notifications.clone()).unwrap_or_default()
+        self.with_dev(device_id, |d| d.notifications.clone())
+            .unwrap_or_default()
     }
 
     pub fn fingerprint(&self) -> String {
@@ -1541,7 +1774,10 @@ async fn read_plain_line(tcp: &mut TcpStream, max: usize) -> anyhow::Result<Vec<
     }
 }
 
-async fn read_line<R: AsyncBufReadExt + Unpin>(r: &mut R, max: u64) -> anyhow::Result<Option<Vec<u8>>> {
+async fn read_line<R: AsyncBufReadExt + Unpin>(
+    r: &mut R,
+    max: u64,
+) -> anyhow::Result<Option<Vec<u8>>> {
     let mut buf = Vec::new();
     let n = r.take(max).read_until(b'\n', &mut buf).await?;
     if n == 0 {

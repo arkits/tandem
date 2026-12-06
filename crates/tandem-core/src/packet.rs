@@ -13,7 +13,11 @@ pub struct Packet {
     pub kind: String,
     #[serde(default)]
     pub body: Map<String, Value>,
-    #[serde(rename = "payloadSize", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "payloadSize",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub payload_size: Option<i64>,
     #[serde(
         rename = "payloadTransferInfo",

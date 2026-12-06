@@ -17,7 +17,10 @@ use tandem_core::{Config, Core};
 
 fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("TANDEM_LOG").unwrap_or_else(|_| "warn".into()))
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_env("TANDEM_LOG")
+                .unwrap_or_else(|_| "warn".into()),
+        )
         .init();
 
     let data_dir = std::env::var_os("TANDEM_DATA_DIR")
@@ -41,7 +44,10 @@ fn main() -> anyhow::Result<()> {
         config.enable_udp = false;
     }
     let (core, events) = Core::start(config)?;
-    if let Some(peer) = std::env::var("TANDEM_PEER").ok().and_then(|p| p.parse().ok()) {
+    if let Some(peer) = std::env::var("TANDEM_PEER")
+        .ok()
+        .and_then(|p| p.parse().ok())
+    {
         core.connect_to(peer, None);
     }
 

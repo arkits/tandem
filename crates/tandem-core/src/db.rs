@@ -52,13 +52,17 @@ impl Db {
     pub fn open(path: &Path) -> anyhow::Result<Self> {
         let conn = Connection::open(path)?;
         conn.execute_batch(SCHEMA)?;
-        Ok(Db { conn: Mutex::new(conn) })
+        Ok(Db {
+            conn: Mutex::new(conn),
+        })
     }
 
     pub fn in_memory() -> anyhow::Result<Self> {
         let conn = Connection::open_in_memory()?;
         conn.execute_batch(SCHEMA)?;
-        Ok(Db { conn: Mutex::new(conn) })
+        Ok(Db {
+            conn: Mutex::new(conn),
+        })
     }
 
     pub fn save_messages(&self, device: &str, msgs: &[SmsMessage]) -> anyhow::Result<()> {
@@ -108,7 +112,9 @@ impl Db {
             let mut conn = self.conn.lock();
             let tx = conn.transaction()?;
             {
-                let mut stmt = tx.prepare_cached("DELETE FROM messages WHERE device = ?1 AND thread_id = ?2 AND uid = ?3")?;
+                let mut stmt = tx.prepare_cached(
+                    "DELETE FROM messages WHERE device = ?1 AND thread_id = ?2 AND uid = ?3",
+                )?;
                 for m in msgs {
                     stmt.execute(params![device, m.thread_id, m.uid])?;
                 }
@@ -170,7 +176,10 @@ impl Db {
         let mut conn = self.conn.lock();
         let tx = conn.transaction()?;
         for u in uids {
-            tx.execute("DELETE FROM contacts WHERE device = ?1 AND uid = ?2", params![device, u])?;
+            tx.execute(
+                "DELETE FROM contacts WHERE device = ?1 AND uid = ?2",
+                params![device, u],
+            )?;
         }
         tx.commit()?;
         Ok(())
@@ -179,7 +188,8 @@ impl Db {
     /// Contacts with the phone-side timestamp they were stored at.
     pub fn load_contacts(&self, device: &str) -> anyhow::Result<Vec<(Contact, i64)>> {
         let conn = self.conn.lock();
-        let mut stmt = conn.prepare("SELECT uid, ts, name, phones, photo FROM contacts WHERE device = ?1")?;
+        let mut stmt =
+            conn.prepare("SELECT uid, ts, name, phones, photo FROM contacts WHERE device = ?1")?;
         let rows = stmt.query_map(params![device], |r| {
             let phones: String = r.get(3)?;
             let photo: Option<Vec<u8>> = r.get(4)?;
@@ -216,8 +226,16 @@ fn parse_attachments(s: &str) -> Vec<Attachment> {
         .filter_map(|a| {
             Some(Attachment {
                 part_id: a.get("part_id")?.as_i64()?,
-                mime_type: a.get("mime_type").and_then(Value::as_str).unwrap_or("").into(),
-                unique_identifier: a.get("unique_identifier").and_then(Value::as_str).unwrap_or("").into(),
+                mime_type: a
+                    .get("mime_type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .into(),
+                unique_identifier: a
+                    .get("unique_identifier")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .into(),
                 thumbnail: a
                     .get("thumbnail")
                     .and_then(Value::as_str)
@@ -254,7 +272,12 @@ mod tests {
         };
         db.save_messages("d", &[m.clone(), m.clone()]).unwrap();
         assert_eq!(db.load_messages("d").unwrap(), vec![m]);
-        let c = Contact { uid: "u".into(), name: "N".into(), phones: vec!["1".into()], photo: None };
+        let c = Contact {
+            uid: "u".into(),
+            name: "N".into(),
+            phones: vec!["1".into()],
+            photo: None,
+        };
         db.save_contacts("d", &[(c.clone(), 5)]).unwrap();
         assert_eq!(db.load_contacts("d").unwrap(), vec![(c, 5)]);
         assert_eq!(db.contact_timestamps("d")["u"], 5);

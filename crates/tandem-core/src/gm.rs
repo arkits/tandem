@@ -69,7 +69,10 @@ impl GmConv {
     }
 
     fn numbers(&self) -> Vec<String> {
-        self.others().map(|p| p.number.clone()).filter(|n| !n.is_empty()).collect()
+        self.others()
+            .map(|p| p.number.clone())
+            .filter(|n| !n.is_empty())
+            .collect()
     }
 }
 
@@ -131,7 +134,12 @@ impl Default for Gm {
     fn default() -> Self {
         Gm {
             tx: None,
-            status: GmStatus { state: GmState::Unavailable, detail: String::new(), qr: None, emoji: None },
+            status: GmStatus {
+                state: GmState::Unavailable,
+                detail: String::new(),
+                qr: None,
+                emoji: None,
+            },
             convs: HashMap::new(),
             store: MessageStore::default(),
             cursors: HashMap::new(),
@@ -192,7 +200,11 @@ fn to_sms(m: &GmMessage, conv: Option<&GmConv>) -> SmsMessage {
             _ => SMS_TYPE_INBOX,
         },
         read: true,
-        event: if group { SMS_EVENT_TEXT | SMS_EVENT_MULTI_TARGET } else { SMS_EVENT_TEXT },
+        event: if group {
+            SMS_EVENT_TEXT | SMS_EVENT_MULTI_TARGET
+        } else {
+            SMS_EVENT_TEXT
+        },
         sub_id: -1,
         attachments,
     }
@@ -215,14 +227,18 @@ impl Core {
         let candidates = [
             self.inner.config.gm_binary.clone(),
             std::env::var_os("TANDEM_GM_BIN").map(PathBuf::from),
-            std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("tandem-gm"))),
+            std::env::current_exe()
+                .ok()
+                .and_then(|e| e.parent().map(|p| p.join("tandem-gm"))),
         ];
         candidates.into_iter().flatten().find(|p| p.is_file())
     }
 
     /// Load the cache and start the helper. Called from `Core::start`.
     pub(super) fn start_gm(&self) {
-        let Some(dir) = self.inner.config.data_dir.clone() else { return };
+        let Some(dir) = self.inner.config.data_dir.clone() else {
+            return;
+        };
         let file = dir.join("gmessages.json");
         let persisted: Persisted = std::fs::read(&file)
             .ok()
@@ -238,7 +254,11 @@ impl Core {
             let mut gm = self.inner.gm.lock();
             gm.file = Some(file);
             gm.bound = persisted.bound;
-            gm.convs = persisted.convs.into_iter().map(|c| (thread_of(&c.id), c)).collect();
+            gm.convs = persisted
+                .convs
+                .into_iter()
+                .map(|c| (thread_of(&c.id), c))
+                .collect();
             gm.store.insert(cached);
         }
         let Some(bin) = self.gm_binary() else {
@@ -253,7 +273,10 @@ impl Core {
         if tracing::enabled!(tracing::Level::DEBUG) {
             cmd.arg("-v");
         }
-        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).kill_on_drop(true);
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .kill_on_drop(true);
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
@@ -261,7 +284,9 @@ impl Core {
                 return;
             }
         };
-        let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else { return };
+        let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+            return;
+        };
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
         {
             let mut gm = self.inner.gm.lock();
@@ -270,7 +295,9 @@ impl Core {
         }
         self.inner.rt.spawn(async move {
             while let Some(line) = rx.recv().await {
-                if stdin.write_all(line.as_bytes()).await.is_err() || stdin.write_all(b"\n").await.is_err() {
+                if stdin.write_all(line.as_bytes()).await.is_err()
+                    || stdin.write_all(b"\n").await.is_err()
+                {
                     break;
                 }
                 let _ = stdin.flush().await;
@@ -288,7 +315,12 @@ impl Core {
             let _ = child.wait().await;
             let mut gm = core.inner.gm.lock();
             gm.tx = None;
-            gm.status = GmStatus { state: GmState::Unavailable, detail: "The Google Messages helper stopped.".into(), qr: None, emoji: None };
+            gm.status = GmStatus {
+                state: GmState::Unavailable,
+                detail: "The Google Messages helper stopped.".into(),
+                qr: None,
+                emoji: None,
+            };
             let s = gm.status.clone();
             drop(gm);
             core.emit(Event::GmChanged(s));
@@ -303,7 +335,10 @@ impl Core {
     fn gm_persist(&self) {
         let gm = self.inner.gm.lock();
         let Some(file) = gm.file.clone() else { return };
-        let p = Persisted { bound: gm.bound.clone(), convs: gm.convs.values().cloned().collect() };
+        let p = Persisted {
+            bound: gm.bound.clone(),
+            convs: gm.convs.values().cloned().collect(),
+        };
         drop(gm);
         if let Ok(bytes) = serde_json::to_vec(&p) {
             let tmp = file.with_extension("json.tmp");
@@ -327,7 +362,11 @@ impl Core {
         if let Some(b) = bound.filter(|b| st.devices.contains_key(b)) {
             return Some(b);
         }
-        let mut paired: Vec<_> = st.devices.values().filter(|d| d.pair_state == PairState::Paired).collect();
+        let mut paired: Vec<_> = st
+            .devices
+            .values()
+            .filter(|d| d.pair_state == PairState::Paired)
+            .collect();
         paired.sort_by_key(|d| (d.device_type != "phone", d.link.is_none(), d.id.clone()));
         paired.first().map(|d| d.id.clone())
     }
@@ -354,7 +393,11 @@ impl Core {
     /// Pair through a Google account instead of a QR code, using cookies from
     /// a messages.google.com sign-in. The phone then asks to confirm an emoji,
     /// which arrives as `Event::GmChanged` with `emoji` set.
-    pub fn gm_link_google(&self, device_id: Option<&str>, cookies: HashMap<String, String>) -> bool {
+    pub fn gm_link_google(
+        &self,
+        device_id: Option<&str>,
+        cookies: HashMap<String, String>,
+    ) -> bool {
         if let Some(d) = device_id {
             self.inner.gm.lock().bound = Some(d.to_string());
             self.gm_persist();
@@ -387,7 +430,10 @@ impl Core {
         }
         self.gm_persist();
         if let Some(t) = target {
-            self.emit(Event::SmsChanged { device_id: t, thread_ids: vec![] });
+            self.emit(Event::SmsChanged {
+                device_id: t,
+                thread_ids: vec![],
+            });
         }
     }
 
@@ -396,7 +442,11 @@ impl Core {
         match ev {
             "status" => {
                 let state = parse_state(v.get("state").and_then(Value::as_str).unwrap_or_default());
-                let detail = v.get("detail").and_then(Value::as_str).unwrap_or_default().to_string();
+                let detail = v
+                    .get("detail")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
                 let (was_linked, status, fresh_connect) = {
                     let mut gm = self.inner.gm.lock();
                     // Cached chats with no session (unlinked while Tandem wasn't running) are stale too.
@@ -413,7 +463,12 @@ impl Core {
                     } else {
                         (None, None)
                     };
-                    gm.status = GmStatus { state, detail, qr, emoji };
+                    gm.status = GmStatus {
+                        state,
+                        detail,
+                        qr,
+                        emoji,
+                    };
                     (was, gm.status.clone(), fresh)
                 };
                 if state == GmState::LoggedOut && was_linked {
@@ -446,7 +501,10 @@ impl Core {
                 self.emit(Event::GmChanged(status));
             }
             "conversation" => {
-                let Some(c) = v.get("conversation").and_then(|c| serde_json::from_value::<GmConv>(c.clone()).ok()) else {
+                let Some(c) = v
+                    .get("conversation")
+                    .and_then(|c| serde_json::from_value::<GmConv>(c.clone()).ok())
+                else {
                     return;
                 };
                 let t = thread_of(&c.id);
@@ -459,18 +517,27 @@ impl Core {
                     self.gm_persist();
                 }
                 if let Some(dev) = self.gm_target() {
-                    self.emit(Event::SmsChanged { device_id: dev, thread_ids: vec![t] });
+                    self.emit(Event::SmsChanged {
+                        device_id: dev,
+                        thread_ids: vec![t],
+                    });
                 }
             }
             "conversations_done" => {
                 self.inner.gm.lock().listed = true;
                 self.gm_persist();
                 if let Some(dev) = self.gm_target() {
-                    self.emit(Event::SmsChanged { device_id: dev, thread_ids: vec![] });
+                    self.emit(Event::SmsChanged {
+                        device_id: dev,
+                        thread_ids: vec![],
+                    });
                 }
             }
             "message" => {
-                let Some(m) = v.get("message").and_then(|m| serde_json::from_value::<GmMessage>(m.clone()).ok()) else {
+                let Some(m) = v
+                    .get("message")
+                    .and_then(|m| serde_json::from_value::<GmMessage>(m.clone()).ok())
+                else {
                     return;
                 };
                 let old = v.get("old").and_then(Value::as_bool).unwrap_or(false);
@@ -485,29 +552,48 @@ impl Core {
                     let t = thread_of(&m.conv);
                     let sms = {
                         let gm = self.inner.gm.lock();
-                        gm.store.thread(t).into_iter().find(|x| x.uid == m.id.parse().unwrap_or_else(|_| hash_id(&m.id)))
+                        gm.store
+                            .thread(t)
+                            .into_iter()
+                            .find(|x| x.uid == m.id.parse().unwrap_or_else(|_| hash_id(&m.id)))
                     };
                     if let (Some(dev), Some(message)) = (self.gm_target(), sms) {
-                        self.emit(Event::SmsReceived { device_id: dev, message });
+                        self.emit(Event::SmsReceived {
+                            device_id: dev,
+                            message,
+                        });
                     }
                 }
             }
             "messages" => {
-                let conv = v.get("conv").and_then(Value::as_str).unwrap_or_default().to_string();
+                let conv = v
+                    .get("conv")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
                 let msgs: Vec<GmMessage> = v
                     .get("messages")
                     .and_then(|m| serde_json::from_value(m.clone()).ok())
                     .unwrap_or_default();
-                let cursor: Option<GmCursor> = v.get("cursor").and_then(|c| serde_json::from_value(c.clone()).ok());
+                let cursor: Option<GmCursor> = v
+                    .get("cursor")
+                    .and_then(|c| serde_json::from_value(c.clone()).ok());
                 self.gm_store(&msgs, Some((thread_of(&conv), cursor)));
             }
             "error" => {
-                let err = v.get("error").and_then(Value::as_str).unwrap_or("unknown error").to_string();
+                let err = v
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown error")
+                    .to_string();
                 let cmd = v.get("cmd").and_then(Value::as_str).unwrap_or_default();
                 self.log(format!("google messages: {cmd}: {err}"));
                 if matches!(cmd, "send" | "send_new") {
                     if let Some(dev) = self.gm_target() {
-                        self.emit(Event::SendFailed { device_id: dev, reason: err });
+                        self.emit(Event::SendFailed {
+                            device_id: dev,
+                            reason: err,
+                        });
                     }
                 } else if cmd.is_empty() && self.gm_status().state == GmState::LoggedOut {
                     let status = {
@@ -525,7 +611,10 @@ impl Core {
     fn gm_store(&self, msgs: &[GmMessage], page: Option<(i64, Option<GmCursor>)>) {
         let (sms, changed) = {
             let mut gm = self.inner.gm.lock();
-            let sms: Vec<SmsMessage> = msgs.iter().map(|m| to_sms(m, gm.convs.get(&thread_of(&m.conv)))).collect();
+            let sms: Vec<SmsMessage> = msgs
+                .iter()
+                .map(|m| to_sms(m, gm.convs.get(&thread_of(&m.conv))))
+                .collect();
             // Keep the conversation preview in step with what we've seen.
             for m in &sms {
                 if let Some(c) = gm.convs.get_mut(&m.thread_id) {
@@ -556,7 +645,10 @@ impl Core {
         }
         if !changed.is_empty() {
             if let Some(dev) = self.gm_target() {
-                self.emit(Event::SmsChanged { device_id: dev, thread_ids: changed });
+                self.emit(Event::SmsChanged {
+                    device_id: dev,
+                    thread_ids: changed,
+                });
             }
         }
     }
@@ -566,7 +658,10 @@ impl Core {
     pub(super) fn gm_conversations(&self, device_id: &str) -> Vec<Conversation> {
         let items: Vec<(GmConv, Option<SmsMessage>)> = {
             let gm = self.inner.gm.lock();
-            gm.convs.iter().map(|(t, c)| (c.clone(), gm.store.latest(*t).cloned())).collect()
+            gm.convs
+                .iter()
+                .map(|(t, c)| (c.clone(), gm.store.latest(*t).cloned()))
+                .collect()
         };
         let st = self.inner.state.lock();
         let contacts = st.devices.get(device_id).map(|d| &d.contacts);
@@ -576,7 +671,9 @@ impl Core {
                 let thread_id = thread_of(&c.id);
                 let addresses = c.numbers();
                 let one = (addresses.len() == 1 && !c.is_group).then(|| addresses[0].clone());
-                let contact = one.as_deref().and_then(|a| contacts.and_then(|b| b.lookup(a)));
+                let contact = one
+                    .as_deref()
+                    .and_then(|a| contacts.and_then(|b| b.lookup(a)));
                 let display_name = match contact {
                     Some(k) => k.name.clone(),
                     None if !c.name.is_empty() => c.name.clone(),
@@ -590,7 +687,11 @@ impl Core {
                         date: c.last_ts,
                         body: c.latest_text.clone(),
                         addresses: addresses.clone(),
-                        kind: if c.latest_from_me { SMS_TYPE_SENT } else { SMS_TYPE_INBOX },
+                        kind: if c.latest_from_me {
+                            SMS_TYPE_SENT
+                        } else {
+                            SMS_TYPE_INBOX
+                        },
                         read: !c.unread,
                         event: SMS_EVENT_TEXT,
                         sub_id: -1,
@@ -630,7 +731,9 @@ impl Core {
     pub(super) fn gm_request_thread(&self, thread_id: i64, older: bool, count: i64) -> bool {
         let (conv, cursor) = {
             let gm = self.inner.gm.lock();
-            let Some(c) = gm.convs.get(&thread_id) else { return false };
+            let Some(c) = gm.convs.get(&thread_id) else {
+                return false;
+            };
             let cursor = gm.cursors.get(&thread_id).cloned();
             (c.id.clone(), cursor)
         };

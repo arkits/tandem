@@ -178,13 +178,16 @@ mod mac {
 
     use core_graphics::display::CGDisplay;
     use core_graphics::event::{
-        CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, CGKeyCode, CGMouseButton, EventField, ScrollEventUnit,
+        CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, CGKeyCode, CGMouseButton,
+        EventField, ScrollEventUnit,
     };
     use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
     use core_graphics::geometry::CGPoint;
     use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
     use objc2_foundation::NSString;
-    use tandem_core::{Battery, InputEvent, MediaAction, MediaPlayer, Modifiers, PointerButton, SpecialKey, Volume};
+    use tandem_core::{
+        Battery, InputEvent, MediaAction, MediaPlayer, Modifiers, PointerButton, SpecialKey, Volume,
+    };
 
     // ------------------------------------------------------------ clipboard
 
@@ -207,8 +210,13 @@ mod mac {
     // ------------------------------------------------------------ AppleScript
 
     pub fn osascript(script: &str) -> Option<String> {
-        let out = Command::new("osascript").args(["-e", script]).output().ok()?;
-        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        let out = Command::new("osascript")
+            .args(["-e", script])
+            .output()
+            .ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
     }
 
     // ------------------------------------------------------------ volume
@@ -257,7 +265,11 @@ mod mac {
 
     fn player_state(app: &str) -> Option<MediaPlayer> {
         // Spotify reports duration in ms, Music in seconds.
-        let duration = if app == "Spotify" { "(duration of t) as integer" } else { "((duration of t) * 1000) as integer" };
+        let duration = if app == "Spotify" {
+            "(duration of t) as integer"
+        } else {
+            "((duration of t) * 1000) as integer"
+        };
         let script = format!(
             r#"tell application "{app}"
                 set st to player state as string
@@ -301,12 +313,22 @@ mod mac {
             MediaAction::Play => "play".to_string(),
             MediaAction::Pause => "pause".into(),
             MediaAction::PlayPause => "playpause".into(),
-            MediaAction::Stop => if player == "Spotify" { "pause".into() } else { "stop".into() },
+            MediaAction::Stop => {
+                if player == "Spotify" {
+                    "pause".into()
+                } else {
+                    "stop".into()
+                }
+            }
             MediaAction::Next => "next track".into(),
             MediaAction::Previous => "previous track".into(),
             MediaAction::SetVolume(v) => format!("set sound volume to {}", v.clamp(0, 100)),
-            MediaAction::Seek(ms) => format!("set player position to (player position + ({ms} / 1000))"),
-            MediaAction::SetPosition(ms) => format!("set player position to ({} / 1000)", ms.max(0)),
+            MediaAction::Seek(ms) => {
+                format!("set player position to (player position + ({ms} / 1000))")
+            }
+            MediaAction::SetPosition(ms) => {
+                format!("set player position to ({} / 1000)", ms.max(0))
+            }
         };
         osascript(&format!("tell application \"{player}\" to {cmd}"));
     }
@@ -318,9 +340,19 @@ mod mac {
         let out = Command::new("pmset").args(["-g", "batt"]).output().ok()?;
         let s = String::from_utf8_lossy(&out.stdout);
         let line = s.lines().find(|l| l.contains("InternalBattery"))?;
-        let pct = line.split('\t').nth(1)?.split('%').next()?.trim().parse().ok()?;
+        let pct = line
+            .split('\t')
+            .nth(1)?
+            .split('%')
+            .next()?
+            .trim()
+            .parse()
+            .ok()?;
         let charging = !line.contains("discharging");
-        Some(Battery { charge: pct, charging })
+        Some(Battery {
+            charge: pct,
+            charging,
+        })
     }
 
     // ------------------------------------------------------------ input
@@ -328,7 +360,9 @@ mod mac {
     #[link(name = "ApplicationServices", kind = "framework")]
     unsafe extern "C" {
         fn AXIsProcessTrusted() -> bool;
-        fn AXIsProcessTrustedWithOptions(options: core_foundation::dictionary::CFDictionaryRef) -> bool;
+        fn AXIsProcessTrustedWithOptions(
+            options: core_foundation::dictionary::CFDictionaryRef,
+        ) -> bool;
     }
 
     pub fn accessibility_trusted(prompt: bool) -> bool {
@@ -359,7 +393,10 @@ mod mac {
         let displays = CGDisplay::active_displays().unwrap_or_default();
         let inside = displays.iter().any(|&d| {
             let b = CGDisplay::new(d).bounds();
-            p.x >= b.origin.x && p.x < b.origin.x + b.size.width && p.y >= b.origin.y && p.y < b.origin.y + b.size.height
+            p.x >= b.origin.x
+                && p.x < b.origin.x + b.size.width
+                && p.y >= b.origin.y
+                && p.y < b.origin.y + b.size.height
         });
         if inside || displays.is_empty() {
             return p;
@@ -380,7 +417,13 @@ mod mac {
         best
     }
 
-    fn mouse(kind: CGEventType, at: CGPoint, button: CGMouseButton, clicks: i64, number: Option<i64>) {
+    fn mouse(
+        kind: CGEventType,
+        at: CGPoint,
+        button: CGMouseButton,
+        clicks: i64,
+        number: Option<i64>,
+    ) {
         let Some(src) = source() else { return };
         if let Ok(e) = CGEvent::new_mouse_event(src, kind, at, button) {
             e.set_integer_value_field(EventField::MOUSE_EVENT_CLICK_STATE, clicks);
@@ -393,11 +436,36 @@ mod mac {
 
     fn button_parts(b: PointerButton) -> (CGEventType, CGEventType, CGMouseButton, Option<i64>) {
         match b {
-            PointerButton::Left => (CGEventType::LeftMouseDown, CGEventType::LeftMouseUp, CGMouseButton::Left, None),
-            PointerButton::Right => (CGEventType::RightMouseDown, CGEventType::RightMouseUp, CGMouseButton::Right, None),
-            PointerButton::Middle => (CGEventType::OtherMouseDown, CGEventType::OtherMouseUp, CGMouseButton::Center, Some(2)),
-            PointerButton::Back => (CGEventType::OtherMouseDown, CGEventType::OtherMouseUp, CGMouseButton::Center, Some(3)),
-            PointerButton::Forward => (CGEventType::OtherMouseDown, CGEventType::OtherMouseUp, CGMouseButton::Center, Some(4)),
+            PointerButton::Left => (
+                CGEventType::LeftMouseDown,
+                CGEventType::LeftMouseUp,
+                CGMouseButton::Left,
+                None,
+            ),
+            PointerButton::Right => (
+                CGEventType::RightMouseDown,
+                CGEventType::RightMouseUp,
+                CGMouseButton::Right,
+                None,
+            ),
+            PointerButton::Middle => (
+                CGEventType::OtherMouseDown,
+                CGEventType::OtherMouseUp,
+                CGMouseButton::Center,
+                Some(2),
+            ),
+            PointerButton::Back => (
+                CGEventType::OtherMouseDown,
+                CGEventType::OtherMouseUp,
+                CGMouseButton::Center,
+                Some(3),
+            ),
+            PointerButton::Forward => (
+                CGEventType::OtherMouseDown,
+                CGEventType::OtherMouseUp,
+                CGMouseButton::Center,
+                Some(4),
+            ),
         }
     }
 
@@ -446,20 +514,23 @@ mod mac {
             SpecialKey::End => 0x77,
             SpecialKey::Delete => 0x75,
             SpecialKey::Escape => 0x35,
-            SpecialKey::F(n) => [0x7A, 0x78, 0x63, 0x76, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6D, 0x67, 0x6F]
-                .get(n.saturating_sub(1) as usize)
-                .copied()
-                .unwrap_or(0x7A),
+            SpecialKey::F(n) => [
+                0x7A, 0x78, 0x63, 0x76, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6D, 0x67, 0x6F,
+            ]
+            .get(n.saturating_sub(1) as usize)
+            .copied()
+            .unwrap_or(0x7A),
         }
     }
 
     /// ANSI (US) key codes, for shortcuts such as Ctrl+C where the key must be real.
     fn ansi_code(c: char) -> Option<CGKeyCode> {
         const LETTERS: [CGKeyCode; 26] = [
-            0x00, 0x0B, 0x08, 0x02, 0x0E, 0x03, 0x05, 0x04, 0x22, 0x26, 0x28, 0x25, 0x2E, 0x2D, 0x1F, 0x23, 0x0C, 0x0F,
-            0x01, 0x11, 0x20, 0x09, 0x0D, 0x07, 0x10, 0x06,
+            0x00, 0x0B, 0x08, 0x02, 0x0E, 0x03, 0x05, 0x04, 0x22, 0x26, 0x28, 0x25, 0x2E, 0x2D,
+            0x1F, 0x23, 0x0C, 0x0F, 0x01, 0x11, 0x20, 0x09, 0x0D, 0x07, 0x10, 0x06,
         ];
-        const DIGITS: [CGKeyCode; 10] = [0x1D, 0x12, 0x13, 0x14, 0x15, 0x17, 0x16, 0x1A, 0x1C, 0x19];
+        const DIGITS: [CGKeyCode; 10] =
+            [0x1D, 0x12, 0x13, 0x14, 0x15, 0x17, 0x16, 0x1A, 0x1C, 0x19];
         let c = c.to_ascii_lowercase();
         Some(match c {
             'a'..='z' => LETTERS[(c as u8 - b'a') as usize],
@@ -485,12 +556,23 @@ mod mac {
             InputEvent::Move { dx, dy } => {
                 let Some(at) = cursor() else { return };
                 let to = clamp(CGPoint::new(at.x + dx, at.y + dy));
-                let kind = if held.load(Ordering::Relaxed) { CGEventType::LeftMouseDragged } else { CGEventType::MouseMoved };
+                let kind = if held.load(Ordering::Relaxed) {
+                    CGEventType::LeftMouseDragged
+                } else {
+                    CGEventType::MouseMoved
+                };
                 mouse(kind, to, CGMouseButton::Left, 0, None);
             }
             InputEvent::Scroll { dx, dy } => {
                 let Some(src) = source() else { return };
-                if let Ok(e) = CGEvent::new_scroll_event(src, ScrollEventUnit::PIXEL, 2, *dy as i32, *dx as i32, 0) {
+                if let Ok(e) = CGEvent::new_scroll_event(
+                    src,
+                    ScrollEventUnit::PIXEL,
+                    2,
+                    *dy as i32,
+                    *dx as i32,
+                    0,
+                ) {
                     e.post(CGEventTapLocation::HID);
                 }
             }
@@ -503,8 +585,20 @@ mod mac {
             InputEvent::DoubleClick => {
                 let Some(at) = cursor() else { return };
                 for clicks in [1, 2] {
-                    mouse(CGEventType::LeftMouseDown, at, CGMouseButton::Left, clicks, None);
-                    mouse(CGEventType::LeftMouseUp, at, CGMouseButton::Left, clicks, None);
+                    mouse(
+                        CGEventType::LeftMouseDown,
+                        at,
+                        CGMouseButton::Left,
+                        clicks,
+                        None,
+                    );
+                    mouse(
+                        CGEventType::LeftMouseUp,
+                        at,
+                        CGMouseButton::Left,
+                        clicks,
+                        None,
+                    );
                 }
             }
             InputEvent::Press(b) => {
@@ -531,7 +625,11 @@ mod mac {
                         (true, Some(code)) => key(code, None, flags(*mods)),
                         _ => {
                             let mut buf = [0u8; 4];
-                            key(0, Some(c.encode_utf8(&mut buf)), CGEventFlags::CGEventFlagNull);
+                            key(
+                                0,
+                                Some(c.encode_utf8(&mut buf)),
+                                CGEventFlags::CGEventFlagNull,
+                            );
                         }
                     }
                 }
