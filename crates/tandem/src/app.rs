@@ -329,6 +329,7 @@ impl TandemApp {
     fn select_device(&mut self, id: String) {
         self.device = Some(id.clone());
         self.thread = None;
+        self.auto_open_after = Some(Instant::now());
         self.rows = Rc::new(vec![]);
         self.thread_list.reset(0);
         self.convs_dirty = true;

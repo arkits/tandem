@@ -42,6 +42,7 @@ fn main() -> anyhow::Result<()> {
         cx.set_global(prefs);
         cx.set_global(settings::CoreHandle(core.clone()));
         app::bind_keys(cx);
+        platform::init_notifications();
         hub::start(events, cx);
         settings::apply(cx);
         tray::install(cx);

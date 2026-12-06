@@ -5,7 +5,7 @@
 use gpui_kit::*;
 use tandem_core::Event;
 
-use crate::platform;
+use crate::platform::{self, Response, Target};
 use crate::settings::{CoreHandle, Settings};
 
 pub struct Hub;
@@ -35,6 +35,12 @@ pub fn start(events: async_channel::Receiver<Event>, cx: &mut App) {
         }
     })
     .detach();
+    // Banner clicks/replies arrive on the notification delegate; route them here.
+    cx.spawn(async move |cx| loop {
+        cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
+        cx.update(handle_responses);
+    })
+    .detach();
 }
 
 fn side_effects(e: &Event, cx: &mut App) {
@@ -46,24 +52,62 @@ fn side_effects(e: &Event, cx: &mut App) {
             let main_active = crate::app::main_window_active(cx);
             if !(main_active && viewing == Some((device_id.clone(), message.thread_id))) {
                 let who = message.addresses.first().map(|a| core.contact_name(device_id, a)).unwrap_or_default();
-                platform::notify(&who, "", &message.body);
+                let body = if message.body.is_empty() { "Attachment".to_string() } else { message.body.clone() };
+                platform::notify(
+                    Target::Thread { device: device_id.clone(), thread: message.thread_id },
+                    &who,
+                    "",
+                    &body,
+                    &format!("sms-{}", message.thread_id),
+                );
             }
         }
-        Event::NotificationPosted { notification: n, .. } if settings.notify_phone => {
+        Event::NotificationPosted { device_id, notification: n } if settings.notify_phone => {
             let is_sms_app = n.app_name.to_lowercase().contains("messag");
             if !n.silent && !is_sms_app && crate::app::announce_once(&n.id, cx) {
-                platform::notify(&n.app_name, &n.title, &n.text);
+                platform::notify(
+                    Target::PhoneNotification { device: device_id.clone(), reply_id: n.reply_id.clone() },
+                    &n.app_name,
+                    &n.title,
+                    &n.text,
+                    &format!("app-{}", n.app_name),
+                );
             }
         }
         Event::PairRequested { device_id, verification_key } => {
             let name = core.device(device_id).map(|d| d.name).unwrap_or_default();
-            platform::notify("Pairing request", &name, &format!("Code {verification_key}"));
+            platform::notify(Target::App, "Pairing request", &name, &format!("Code {verification_key}"), "pairing");
             crate::app::open_main(cx);
         }
         Event::Ping { device_id, message } => {
             let name = core.device(device_id).map(|d| d.name).unwrap_or_default();
-            platform::notify(&name, "Ping!", message.as_deref().unwrap_or(""));
+            platform::notify(Target::App, &name, "Ping!", message.as_deref().unwrap_or(""), "ping");
         }
         _ => {}
+    }
+}
+
+/// Act on banner clicks and inline replies.
+fn handle_responses(cx: &mut App) {
+    let core = cx.global::<CoreHandle>().0.clone();
+    for r in platform::drain_responses() {
+        match r {
+            Response::Open(Target::Thread { thread, .. }) => crate::app::open_thread_external(thread, cx),
+            Response::Open(Target::PhoneNotification { .. }) => crate::app::open_section(crate::app::Section::Notifications, cx),
+            Response::Open(Target::App) => crate::app::open_main(cx),
+            Response::Reply(Target::Thread { device, thread }, text) => {
+                let conv = core.conversations(&device).into_iter().find(|c| c.thread_id == thread);
+                if let Some(c) = conv {
+                    let sub_id = core.thread(&device, thread).last().map(|m| m.sub_id);
+                    if !core.send_sms(&device, &c.addresses, &text, sub_id) {
+                        platform::notify(Target::App, "Reply not sent", "", "Your phone is not reachable.", "errors");
+                    }
+                }
+            }
+            Response::Reply(Target::PhoneNotification { device, reply_id: Some(id) }, text) => {
+                core.reply_notification(&device, &id, &text);
+            }
+            Response::Reply(..) => {}
+        }
     }
 }

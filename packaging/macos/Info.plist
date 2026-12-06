@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>dev.tandem.Tandem</string>
+  <key>CFBundleName</key><string>Tandem</string>
+  <key>CFBundleDisplayName</key><string>Tandem</string>
+  <key>CFBundleExecutable</key><string>Tandem</string>
+  <key>CFBundleIconFile</key><string>Tandem</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+  <key>NSLocalNetworkUsageDescription</key><string>Tandem finds and connects to your phone on your local network.</string>
+  <key>NSBonjourServices</key><array><string>_kdeconnect._udp</string></array>
+</dict>
+</plist>

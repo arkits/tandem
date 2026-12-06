@@ -29,7 +29,8 @@ crates/tandem-cli    headless client, plus a fake phone for UI work without hard
 You need Rust (pinned in `rust-toolchain.toml`) and, on macOS, Xcode (for Metal).
 
 ```sh
-cargo run -p tandem                         # the app
+scripts/run-macos.sh                        # build, bundle and launch Tandem.app (recommended)
+cargo run -p tandem                         # run unbundled (no native notifications)
 cargo run -p tandem-cli -- devices          # discover devices
 cargo run -p tandem-cli -- pair "Pixel"     # pair from the terminal
 cargo run -p tandem-cli -- sms "Pixel"      # list conversations
@@ -42,6 +43,8 @@ To develop the UI without a phone:
 cargo run -p tandem-cli -- fake-phone --port 1760 --chatty 20 &
 TANDEM_DATA_DIR=/tmp/tandem-dev TANDEM_NO_DISCOVERY=1 TANDEM_PEER=127.0.0.1:1760 cargo run -p tandem
 ```
+
+Run it as an app bundle (`scripts/run-macos.sh`, or `scripts/bundle-macos.sh release`) to get native notifications. They're grouped per conversation; clicking one opens the thread, and you can reply right from the banner. Run unbundled, macOS attributes banners to Script Editor.
 
 Keyboard shortcuts: ⌘1 Messages, ⌘2 Notifications, ⌘N new message, ⌘, Settings, ⌘⇧L switch style.
 
