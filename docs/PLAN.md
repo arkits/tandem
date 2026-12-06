@@ -204,10 +204,16 @@ Done:
 - Real-device interop: TLS and identity exchange with a Pixel running stock KDE Connect.
 - GPUI app: sidebar (device, battery, signal, Ping, Find phone), conversation list (contacts, avatars, unread, search including message bodies), thread (bubbles, grouping, time headers, MMS thumbnails, paging to older messages on scroll-up), composer/send, new message, notifications (icons, reply, actions, dismiss), pairing (code display, accept/reject), and live switching between Liquid Glass and Classic.
 
+Done since:
+- SQLite cache: history and contacts load instantly, contacts sync incrementally, and catch-up after a reconnect does not trigger banners.
+- Menu bar extra: template icon with an unread count, a glass popover (device vitals, recent threads, notifications, quick actions) and a native right-click menu. The app keeps running with no windows open, and the Dock icon is optional.
+- Settings window: name, Dock and menu bar, style and appearance, banners, devices (pair, unpair, forget stale identities), about.
+- Lucide icons, drawn battery and signal glyphs, a virtualized conversation list, lazy list recomputation, and optimized dependencies in dev builds.
+
 Next:
-1. SQLite cache + FTS5 so history is instant at launch and there's no full resync.
+1. FTS5 search over the cache (search is in-memory today).
 2. Native notifications through UNUserNotificationCenter with inline reply. This needs an app bundle; the POC uses `osascript`.
-3. A menu bar extra with device status and recent messages.
+3. App bundle (cargo-bundle) with an icon, plus the private key in the Keychain.
 4. MMS full-size attachments (`sms.request_attachment`) and sending images.
 5. Telephony (incoming call banner, mute).
 6. Bundle and sign (cargo-bundle), plus a Keychain-stored private key.

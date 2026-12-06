@@ -187,6 +187,8 @@ pub struct PhoneNotification {
 pub enum Event {
     /// A device appeared, changed, or became unreachable.
     DeviceChanged(DeviceSnapshot),
+    /// A device was removed from the list.
+    DeviceRemoved { device_id: String },
     /// The peer wants to pair. Show `verification_key` and ask the user.
     PairRequested { device_id: String, verification_key: String },
     PairingFailed { device_id: String, reason: String },

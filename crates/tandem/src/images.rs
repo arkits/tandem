@@ -1,14 +1,16 @@
-//! Turns raw image bytes from the phone into cached GPUI images.
+//! Turns raw image bytes from the phone into cached GPUI images (app-wide).
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui_kit::{Image, ImageFormat};
+use gpui_kit::{App, Global, Image, ImageFormat};
 
 #[derive(Default)]
 pub struct ImageCache {
     by_ptr: HashMap<usize, (Arc<Vec<u8>>, Arc<Image>)>,
 }
+
+impl Global for ImageCache {}
 
 fn format_of(bytes: &[u8]) -> Option<ImageFormat> {
     match bytes {
@@ -33,4 +35,8 @@ impl ImageCache {
         self.by_ptr.insert(key, (bytes.clone(), img.clone()));
         Some(img)
     }
+}
+
+pub fn image(bytes: &Arc<Vec<u8>>, cx: &mut App) -> Option<Arc<Image>> {
+    cx.default_global::<ImageCache>().get(bytes)
 }

@@ -1,5 +1,6 @@
-//! OS integration behind a small facade. The POC uses `osascript` for banners;
-//! the bundled app will use UNUserNotificationCenter (inline reply) via objc2.
+//! OS integration behind a small facade.
+//! Banners use `osascript` until the app is bundled (UNUserNotificationCenter
+//! requires a bundle identifier).
 
 pub fn notify(title: &str, subtitle: &str, body: &str) {
     #[cfg(target_os = "macos")]
@@ -19,4 +20,39 @@ pub fn notify(title: &str, subtitle: &str, body: &str) {
     {
         let _ = (title, subtitle, body);
     }
+}
+
+/// Show or hide the Dock icon (regular vs accessory app).
+pub fn set_dock_visible(visible: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+        use objc2_foundation::MainThreadMarker;
+        if let Some(mtm) = MainThreadMarker::new() {
+            let app = NSApplication::sharedApplication(mtm);
+            let policy = if visible {
+                NSApplicationActivationPolicy::Regular
+            } else {
+                NSApplicationActivationPolicy::Accessory
+            };
+            app.setActivationPolicy(policy);
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = visible;
+}
+
+/// Backing scale factor of the main screen.
+pub fn scale_factor() -> f64 {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_app_kit::NSScreen;
+        use objc2_foundation::MainThreadMarker;
+        if let Some(mtm) = MainThreadMarker::new() {
+            if let Some(screen) = NSScreen::mainScreen(mtm) {
+                return screen.backingScaleFactor();
+            }
+        }
+    }
+    1.0
 }

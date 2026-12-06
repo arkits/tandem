@@ -16,6 +16,7 @@ use tokio::sync::mpsc;
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
 use crate::contacts::parse_vcard;
+use crate::db::Db;
 use crate::identity::{is_valid_device_id, Identity};
 use crate::model::*;
 use crate::packet::{now_secs, Packet, PROTOCOL_VERSION};
@@ -52,6 +53,9 @@ pub struct Config {
     pub incoming_capabilities: Vec<String>,
     pub outgoing_capabilities: Vec<String>,
     pub hook: Option<PacketHook>,
+    /// After connecting, messages that arrive within this window are treated as
+    /// catch-up sync, not live messages (no `SmsReceived`).
+    pub sync_settle: Duration,
 }
 
 pub fn desktop_incoming_capabilities() -> Vec<String> {
@@ -104,6 +108,7 @@ impl Default for Config {
             incoming_capabilities: desktop_incoming_capabilities(),
             outgoing_capabilities: desktop_outgoing_capabilities(),
             hook: None,
+            sync_settle: Duration::from_secs(10),
         }
     }
 }
@@ -139,6 +144,10 @@ struct Dev {
     messages: MessageStore,
     contacts: ContactBook,
     notifications: Vec<PhoneNotification>,
+    /// Phone-side contact timestamps from the last uid listing.
+    contact_ts: HashMap<String, i64>,
+    /// When the initial sync for the current link was requested.
+    synced_at: Option<std::time::Instant>,
 }
 
 impl Dev {
@@ -159,6 +168,8 @@ impl Dev {
             messages: MessageStore::default(),
             contacts: ContactBook::default(),
             notifications: vec![],
+            contact_ts: HashMap::new(),
+            synced_at: None,
         }
     }
 }
@@ -183,6 +194,7 @@ struct Inner {
     next_link: AtomicU64,
     udp: Mutex<Option<Arc<UdpSocket>>>,
     mdns: Mutex<Option<mdns_sd::ServiceDaemon>>,
+    db: Option<Db>,
 }
 
 /// Cheap to clone handle to the engine. All methods are non-blocking.
@@ -240,6 +252,30 @@ impl Core {
             devices.insert(id.clone(), d);
         }
 
+        let db = match &config.data_dir {
+            Some(dir) => match Db::open(&dir.join("tandem.db")) {
+                Ok(db) => Some(db),
+                Err(e) => {
+                    tracing::warn!("message cache unavailable: {e:#}");
+                    None
+                }
+            },
+            None => None,
+        };
+        if let Some(db) = &db {
+            for (id, d) in devices.iter_mut() {
+                if let Ok(msgs) = db.load_messages(id) {
+                    d.messages.insert(msgs);
+                }
+                if let Ok(contacts) = db.load_contacts(id) {
+                    for (c, ts) in contacts {
+                        d.contact_ts.insert(c.uid.clone(), ts);
+                        d.contacts.insert(c);
+                    }
+                }
+            }
+        }
+
         let inner = Arc::new(Inner {
             server_tls: tls::server_config(&identity)?,
             client_tls: tls::client_config(&identity)?,
@@ -256,6 +292,7 @@ impl Core {
             next_link: AtomicU64::new(1),
             udp: Mutex::new(None),
             mdns: Mutex::new(None),
+            db,
             config,
         });
         let core = Core { inner };
@@ -779,9 +816,41 @@ impl Core {
             }
             "kdeconnect.sms.messages" => self.handle_sms(device_id, &p),
             "kdeconnect.contacts.response_uids_timestamps" => {
+                // Only fetch vCards that are new or changed since our cache.
                 let uids = p.string_list("uids");
-                if !uids.is_empty() {
-                    self.send(device_id, "kdeconnect.contacts.request_vcards_by_uid", json!({ "uids": uids }));
+                let listed: HashMap<String, i64> =
+                    uids.iter().map(|u| (u.clone(), p.int(u).unwrap_or(0))).collect();
+                let (wanted, removed) = self
+                    .with_dev(device_id, |d| {
+                        let wanted: Vec<String> = listed
+                            .iter()
+                            .filter(|(u, ts)| d.contact_ts.get(*u) != Some(ts) || !d.contacts.contacts.contains_key(*u))
+                            .map(|(u, _)| u.clone())
+                            .collect();
+                        let removed: Vec<String> =
+                            d.contact_ts.keys().filter(|u| !listed.contains_key(*u)).cloned().collect();
+                        for u in &removed {
+                            d.contacts.remove(u);
+                        }
+                        d.contact_ts.retain(|u, _| listed.contains_key(u));
+                        for (u, ts) in &listed {
+                            d.contact_ts.entry(u.clone()).or_insert(*ts);
+                        }
+                        (wanted, removed)
+                    })
+                    .unwrap_or_default();
+                if let Some(db) = &self.inner.db {
+                    let _ = db.delete_contacts(device_id, &removed);
+                }
+                self.log(format!("contacts: {} listed, {} to fetch, {} removed", listed.len(), wanted.len(), removed.len()));
+                if !wanted.is_empty() {
+                    // Remember the new timestamps for when the vCards arrive.
+                    self.with_dev(device_id, |d| {
+                        for u in &wanted {
+                            d.contact_ts.insert(u.clone(), listed[u]);
+                        }
+                    });
+                    self.send(device_id, "kdeconnect.contacts.request_vcards_by_uid", json!({ "uids": wanted }));
                 }
             }
             "kdeconnect.contacts.response_vcards" => {
@@ -791,11 +860,23 @@ impl Core {
                     .filter_map(|uid| p.str(uid).map(|v| parse_vcard(uid, v)))
                     .collect();
                 let n = contacts.len();
-                self.with_dev(device_id, |d| {
-                    for c in contacts {
-                        d.contacts.insert(c);
+                let rows = self
+                    .with_dev(device_id, |d| {
+                        let rows: Vec<(Contact, i64)> = contacts
+                            .iter()
+                            .map(|c| (c.clone(), d.contact_ts.get(&c.uid).copied().unwrap_or(0)))
+                            .collect();
+                        for c in contacts {
+                            d.contacts.insert(c);
+                        }
+                        rows
+                    })
+                    .unwrap_or_default();
+                if let Some(db) = &self.inner.db {
+                    if let Err(e) = db.save_contacts(device_id, &rows) {
+                        tracing::warn!("saving contacts: {e:#}");
                     }
-                });
+                }
                 self.log(format!("received {n} contacts"));
                 self.emit(Event::ContactsChanged { device_id: device_id.into() });
                 self.emit(Event::SmsChanged { device_id: device_id.into(), thread_ids: vec![] });
@@ -833,9 +914,10 @@ impl Core {
                     .map(|m| (m.thread_id, d.messages.thread(m.thread_id).last().map_or(0, |x| x.date)))
                     .collect();
                 let changed = d.messages.insert(msgs.clone());
-                // A single message newer than everything in its thread, after initial sync,
-                // is a live incoming message.
-                let fresh: Vec<SmsMessage> = if had_any && msgs.len() == 1 {
+                // A single message newer than everything in its thread, after the initial
+                // sync has settled, is a live incoming message.
+                let settled = d.synced_at.is_some_and(|t| t.elapsed() >= self.inner.config.sync_settle);
+                let fresh: Vec<SmsMessage> = if had_any && settled && msgs.len() == 1 {
                     msgs.iter()
                         .filter(|m| !m.is_outgoing() && m.date > newest_before[&m.thread_id] && !changed.is_empty())
                         .cloned()
@@ -847,6 +929,11 @@ impl Core {
             })
             .unwrap_or_default();
         if !changed.is_empty() {
+            if let Some(db) = &self.inner.db {
+                if let Err(e) = db.save_messages(device_id, &msgs) {
+                    tracing::warn!("saving messages: {e:#}");
+                }
+            }
             self.emit(Event::SmsChanged { device_id: device_id.into(), thread_ids: changed });
         }
         for m in fresh {
@@ -1087,14 +1174,31 @@ impl Core {
             d.pair_state = PairState::NotPaired;
             d.messages = MessageStore::default();
             d.contacts = ContactBook::default();
+            d.contact_ts.clear();
             d.notifications.clear();
         }
+        drop(st);
+        if let Some(db) = &self.inner.db {
+            let _ = db.forget_device(device_id);
+        }
+    }
+
+    /// Unpair (if needed) and drop a device from the list entirely, e.g. a stale
+    /// identity left behind after the phone app was reinstalled.
+    pub fn remove_device(&self, device_id: &str) {
+        if self.with_dev(device_id, |d| d.pair_state) == Some(PairState::Paired) {
+            self.send(device_id, "kdeconnect.pair", json!({ "pair": false }));
+        }
+        self.forget(device_id);
+        self.inner.state.lock().devices.remove(device_id);
+        self.emit(Event::DeviceRemoved { device_id: device_id.into() });
     }
 
     fn on_paired_connected(&self, device_id: &str) {
         if !self.inner.config.auto_sync {
             return;
         }
+        self.with_dev(device_id, |d| d.synced_at = Some(std::time::Instant::now()));
         let outgoing = self.with_dev(device_id, |d| d.outgoing.clone()).unwrap_or_default();
         let has = |c: &str| outgoing.iter().any(|x| x == c);
         if has("kdeconnect.battery") {

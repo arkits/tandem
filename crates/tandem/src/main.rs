@@ -1,11 +1,15 @@
 //! Tandem desktop app.
 
 mod app;
+mod assets;
+mod hub;
 mod images;
 mod platform;
+mod settings;
 mod style;
+mod tray;
+mod widgets;
 
-use gpui_kit::*;
 use tandem_core::{Config, Core};
 
 fn main() -> anyhow::Result<()> {
@@ -14,9 +18,13 @@ fn main() -> anyhow::Result<()> {
         .init();
 
     let data_dir = std::env::var_os("TANDEM_DATA_DIR")
-        .map(Into::into)
-        .or_else(Config::default_data_dir);
-    let mut config = Config { data_dir, ..Config::default() };
+        .map(std::path::PathBuf::from)
+        .or_else(Config::default_data_dir)
+        .ok_or_else(|| anyhow::anyhow!("no data directory"))?;
+    std::fs::create_dir_all(&data_dir)?;
+    let prefs = settings::Settings::load(data_dir.join("settings.json"));
+
+    let mut config = Config { data_dir: Some(data_dir), name: prefs.device_name.clone(), ..Config::default() };
     if std::env::var_os("TANDEM_NO_DISCOVERY").is_some() {
         config.enable_mdns = false;
         config.enable_udp = false;
@@ -26,31 +34,18 @@ fn main() -> anyhow::Result<()> {
         core.connect_to(peer, None);
     }
 
-    gpui_kit::application().run(move |cx| {
+    let application = gpui_kit::application().with_assets(assets::Assets);
+    // Clicking the Dock icon with no windows open brings the main window back.
+    application.on_reopen(app::open_main);
+    application.run(move |cx| {
         gpui_kit::init(cx);
+        cx.set_global(prefs);
+        cx.set_global(settings::CoreHandle(core.clone()));
         app::bind_keys(cx);
-        let dark = matches!(cx.window_appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
-        let style = style::Style::new(style::StyleKind::LiquidGlass, dark);
-        cx.set_global(style.clone());
-
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1180.), px(780.)), cx))),
-            titlebar: Some(TitlebarOptions {
-                title: Some("Tandem".into()),
-                appears_transparent: true,
-                traffic_light_position: Some(point(px(20.), px(22.))),
-            }),
-            window_background: style.window_background,
-            window_min_size: Some(size(px(820.), px(520.))),
-            app_id: Some("dev.tandem.Tandem".into()),
-            ..Default::default()
-        };
-        let core = core.clone();
-        gpui_kit::open_window(options, cx, move |window, cx| {
-            cx.new(|cx| app::TandemApp::new(core, events, window, cx))
-        })
-        .expect("failed to open window");
-        cx.activate(true);
+        hub::start(events, cx);
+        settings::apply(cx);
+        tray::install(cx);
+        app::open_main(cx);
     });
     Ok(())
 }

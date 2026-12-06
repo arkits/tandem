@@ -115,6 +115,16 @@ impl ContactBook {
         self.contacts.insert(c.uid.clone(), c);
     }
 
+    pub fn remove(&mut self, uid: &str) {
+        if let Some(c) = self.contacts.remove(uid) {
+            for p in &c.phones {
+                if self.by_phone.get(&phone_key(p)).is_some_and(|u| u == uid) {
+                    self.by_phone.remove(&phone_key(p));
+                }
+            }
+        }
+    }
+
     pub fn lookup(&self, address: &str) -> Option<&Contact> {
         self.by_phone
             .get(&phone_key(address))

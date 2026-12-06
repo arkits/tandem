@@ -6,11 +6,12 @@ It is written in Rust. The UI uses [GPUI](https://www.gpui.rs/) via [gpui-kit](h
 
 > **Status:** proof of concept. Messages, notifications, pairing, battery and signal work against a real Android phone. See [docs/PLAN.md](docs/PLAN.md).
 
-| Liquid Glass | Classic |
-|---|---|
-| ![Liquid Glass](docs/screenshots/liquid-glass.png) | ![Classic](docs/screenshots/classic.png) |
+![Tandem](docs/screenshots/liquid-glass.png)
 
-![Notifications](docs/screenshots/notifications.png)
+| Menu bar | Settings |
+|---|---|
+| ![Menu bar](docs/screenshots/menu-bar.png) | ![Settings](docs/screenshots/settings.png) |
+
 
 ## Layout
 
@@ -40,7 +41,13 @@ cargo run -p tandem-cli -- fake-phone --port 1760 --chatty 20 &
 TANDEM_DATA_DIR=/tmp/tandem-dev TANDEM_NO_DISCOVERY=1 TANDEM_PEER=127.0.0.1:1760 cargo run -p tandem
 ```
 
-Keyboard shortcuts: ⌘1 Messages, ⌘2 Notifications, ⌘N new message, ⌘⇧L switch style.
+Keyboard shortcuts: ⌘1 Messages, ⌘2 Notifications, ⌘N new message, ⌘, Settings, ⌘⇧L switch style.
+
+History and contacts are cached in SQLite (`~/Library/Application Support/dev.Tandem.Tandem/tandem.db`), so launches are instant and contacts sync incrementally.
+
+`TANDEM_SHOW_POPOVER=1` opens the menu bar popover at launch, which is handy for UI work.
+
+Icons are [Lucide](https://lucide.dev) (ISC; see `crates/tandem/assets/LICENSE-LUCIDE`).
 
 ## License
 

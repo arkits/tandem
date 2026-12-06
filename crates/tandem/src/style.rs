@@ -4,7 +4,7 @@
 
 use gpui_kit::*;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum StyleKind {
     /// Translucent, layered surfaces over a blurred window (macOS 26 look).
     LiquidGlass,

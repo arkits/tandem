@@ -1,0 +1,513 @@
+//! User preferences (persisted as JSON) and the Settings window.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{Theme, ThemeMode};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+use serde::{Deserialize, Serialize};
+use tandem_core::{Core, PairState};
+
+use crate::style::{Style, StyleKind};
+use crate::widgets::{self, device_tile, icon, segment, segmented, toggle, Icon};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Appearance {
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub style: StyleKind,
+    pub appearance: Appearance,
+    pub show_in_dock: bool,
+    pub show_menu_bar: bool,
+    pub notify_messages: bool,
+    pub notify_phone: bool,
+    /// Overrides the computer's name as seen by phones. Applies on restart.
+    pub device_name: Option<String>,
+    #[serde(skip)]
+    pub path: Option<PathBuf>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            style: StyleKind::LiquidGlass,
+            appearance: Appearance::System,
+            show_in_dock: true,
+            show_menu_bar: true,
+            notify_messages: true,
+            notify_phone: true,
+            device_name: None,
+            path: None,
+        }
+    }
+}
+
+impl Global for Settings {}
+
+impl Settings {
+    pub fn load(path: PathBuf) -> Self {
+        let mut s: Settings = std::fs::read(&path)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        s.path = Some(path);
+        s
+    }
+
+    pub fn save(&self) {
+        if let Some(p) = &self.path {
+            if let Ok(b) = serde_json::to_vec_pretty(self) {
+                let _ = std::fs::write(p, b);
+            }
+        }
+    }
+}
+
+/// The engine handle, shared by every window.
+#[derive(Clone)]
+pub struct CoreHandle(pub Core);
+impl Global for CoreHandle {}
+
+struct SettingsWindow(Option<AnyWindowHandle>);
+impl Global for SettingsWindow {}
+
+pub fn is_dark(cx: &App) -> bool {
+    match cx.global::<Settings>().appearance {
+        Appearance::Light => false,
+        Appearance::Dark => true,
+        Appearance::System => matches!(cx.window_appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark),
+    }
+}
+
+/// Recompute the style from settings and push it to every open window.
+pub fn apply(cx: &mut App) {
+    let settings = cx.global::<Settings>().clone();
+    let dark = is_dark(cx);
+    let style = Style::new(settings.style, dark);
+    let bg = style.window_background;
+    cx.set_global(style);
+    Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
+    for w in cx.windows() {
+        let _ = w.update(cx, |_, window, _| window.set_background_appearance(bg));
+    }
+    crate::platform::set_dock_visible(settings.show_in_dock);
+    crate::tray::set_visible(settings.show_menu_bar, cx);
+    cx.refresh_windows();
+}
+
+pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
+    let mut s = cx.global::<Settings>().clone();
+    f(&mut s);
+    s.save();
+    cx.set_global(s);
+    apply(cx);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    General,
+    Appearance,
+    Notifications,
+    Devices,
+    About,
+}
+
+impl Tab {
+    const ALL: [Tab; 5] = [Tab::General, Tab::Appearance, Tab::Notifications, Tab::Devices, Tab::About];
+    fn label(self) -> &'static str {
+        match self {
+            Tab::General => "General",
+            Tab::Appearance => "Appearance",
+            Tab::Notifications => "Notifications",
+            Tab::Devices => "Devices",
+            Tab::About => "About",
+        }
+    }
+    fn icon(self) -> Icon {
+        match self {
+            Tab::General => Icon::Settings,
+            Tab::Appearance => Icon::Palette,
+            Tab::Notifications => Icon::Bell,
+            Tab::Devices => Icon::Phone,
+            Tab::About => Icon::Info,
+        }
+    }
+}
+
+pub struct SettingsView {
+    tab: Tab,
+    name: Entity<InputState>,
+    _subs: Vec<Subscription>,
+}
+
+impl SettingsView {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let current = cx
+            .global::<Settings>()
+            .device_name
+            .clone()
+            .unwrap_or_else(|| cx.global::<CoreHandle>().0.identity().name.clone());
+        let name = cx.new(|cx| {
+            let mut s = InputState::new(window, cx).placeholder("Computer name");
+            s.set_value(current, window, cx);
+            s
+        });
+        let subs = vec![cx.subscribe_in(&name, window, |_, input, ev: &InputEvent, _, cx| {
+            if matches!(ev, InputEvent::Change | InputEvent::Blur) {
+                let v = input.read(cx).value().trim().to_string();
+                update(cx, |s| s.device_name = (!v.is_empty()).then_some(v));
+            }
+        })];
+        // Device list changes come from the network; refresh while open.
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            if this.update(cx, |_, cx| cx.notify()).is_err() {
+                break;
+            }
+        })
+        .detach();
+        SettingsView { tab: Tab::General, name, _subs: subs }
+    }
+
+    pub fn open(cx: &mut App) {
+        // Reuse an open settings window.
+        if let Some(h) = cx.try_global::<SettingsWindow>().and_then(|w| w.0) {
+            if h.update(cx, |_, window, _| window.activate_window()).is_ok() {
+                cx.activate(true);
+                return;
+            }
+        }
+        let style = cx.global::<Style>().clone();
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(680.), px(500.)), cx))),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Tandem Settings".into()),
+                appears_transparent: true,
+                traffic_light_position: Some(point(px(18.), px(18.))),
+            }),
+            window_background: style.window_background,
+            is_resizable: false,
+            is_minimizable: false,
+            ..Default::default()
+        };
+        if let Ok((h, _)) = gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| SettingsView::new(window, cx))) {
+            cx.set_global(SettingsWindow(Some(h)));
+        }
+        cx.activate(true);
+    }
+
+    fn row(label: &str, detail: Option<&str>, control: impl IntoElement, s: &Style) -> Div {
+        div()
+            .px(px(14.))
+            .py(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(div().text_size(px(13.)).child(label.to_string()))
+                    .children(detail.map(|d| div().text_size(px(11.)).text_color(s.text_muted).child(d.to_string()))),
+            )
+            .child(div().flex_none().child(control))
+    }
+
+    fn group(title: &str, rows: Vec<AnyElement>, s: &Style) -> Div {
+        let mut body = div().flex().flex_col().rounded(px(10.)).bg(s.control).border_1().border_color(s.hairline);
+        let n = rows.len();
+        for (i, r) in rows.into_iter().enumerate() {
+            body = body.child(r);
+            if i + 1 < n {
+                body = body.child(div().mx(px(14.)).h(px(1.)).bg(s.hairline));
+            }
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(div().px(px(4.)).text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(s.text_muted).child(title.to_string()))
+            .child(body)
+    }
+
+    fn render_tab(&mut self, s: &Style, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let st = cx.global::<Settings>().clone();
+        match self.tab {
+            Tab::General => vec![
+                Self::group(
+                    "THIS COMPUTER",
+                    vec![Self::row(
+                        "Name",
+                        Some("How phones see this Mac. Applies after restarting Tandem."),
+                        div().w(px(170.)).flex_none().h(px(28.)).px(px(8.)).rounded(px(6.)).bg(s.content).border_1().border_color(s.hairline).flex().items_center().child(Input::new(&self.name).appearance(false)),
+                        s,
+                    )
+                    .into_any_element()],
+                    s,
+                )
+                .into_any_element(),
+                Self::group(
+                    "APP",
+                    vec![
+                        Self::row(
+                            "Show in Dock",
+                            None,
+                            toggle("dock", st.show_in_dock, s).on_click(cx.listener(|_, _, _, cx| update(cx, |s| s.show_in_dock = !s.show_in_dock))),
+                            s,
+                        )
+                        .into_any_element(),
+                        Self::row(
+                            "Show in menu bar",
+                            Some("Battery, recent messages and quick actions."),
+                            toggle("menubar", st.show_menu_bar, s).on_click(cx.listener(|_, _, _, cx| update(cx, |s| s.show_menu_bar = !s.show_menu_bar))),
+                            s,
+                        )
+                        .into_any_element(),
+                    ],
+                    s,
+                )
+                .into_any_element(),
+            ],
+            Tab::Appearance => {
+                let styles: Vec<AnyElement> = [StyleKind::LiquidGlass, StyleKind::Classic]
+                    .into_iter()
+                    .map(|k| {
+                        segment(SharedString::from(format!("st-{}", k.label())), k.label(), st.style == k, s)
+                            .on_click(cx.listener(move |_, _, _, cx| update(cx, |s| s.style = k)))
+                            .into_any_element()
+                    })
+                    .collect();
+                let modes: Vec<AnyElement> = [(Appearance::System, "Auto"), (Appearance::Light, "Light"), (Appearance::Dark, "Dark")]
+                    .into_iter()
+                    .map(|(a, l)| {
+                        segment(SharedString::from(format!("ap-{l}")), l, st.appearance == a, s)
+                            .on_click(cx.listener(move |_, _, _, cx| update(cx, |s| s.appearance = a)))
+                            .into_any_element()
+                    })
+                    .collect();
+                vec![Self::group(
+                    "LOOK",
+                    vec![
+                        Self::row("Style", Some("Liquid Glass uses translucent, layered surfaces."), segmented(styles, s), s).into_any_element(),
+                        Self::row("Appearance", None, segmented(modes, s), s).into_any_element(),
+                    ],
+                    s,
+                )
+                .into_any_element()]
+            }
+            Tab::Notifications => vec![Self::group(
+                "BANNERS ON THIS MAC",
+                vec![
+                    Self::row(
+                        "New text messages",
+                        None,
+                        toggle("n-sms", st.notify_messages, s).on_click(cx.listener(|_, _, _, cx| update(cx, |s| s.notify_messages = !s.notify_messages))),
+                        s,
+                    )
+                    .into_any_element(),
+                    Self::row(
+                        "Phone notifications",
+                        Some("Mirrors notifications from apps on your phone."),
+                        toggle("n-phone", st.notify_phone, s).on_click(cx.listener(|_, _, _, cx| update(cx, |s| s.notify_phone = !s.notify_phone))),
+                        s,
+                    )
+                    .into_any_element(),
+                ],
+                s,
+            )
+            .into_any_element()],
+            Tab::Devices => {
+                let core = cx.global::<CoreHandle>().0.clone();
+                let rows: Vec<AnyElement> = core
+                    .devices()
+                    .into_iter()
+                    .map(|d| {
+                        let status = match (d.pair_state, d.reachable) {
+                            (PairState::Paired, true) => "Paired · Connected",
+                            (PairState::Paired, false) => "Paired · Offline",
+                            (_, true) => "Available",
+                            (_, false) => "Offline",
+                        };
+                        let id = d.id.clone();
+                        let action: AnyElement = match (d.pair_state, d.reachable) {
+                            (PairState::Paired, true) => crate::app::pill(SharedString::from(format!("unpair-{id}")), "Unpair", s, false)
+                                .on_click({
+                                    let core = core.clone();
+                                    let id = id.clone();
+                                    move |_, _, _| core.unpair(&id)
+                                })
+                                .into_any_element(),
+                            (PairState::NotPaired, true) => crate::app::pill(SharedString::from(format!("pair-{id}")), "Pair", s, true)
+                                .on_click({
+                                    let core = core.clone();
+                                    let id = id.clone();
+                                    move |_, _, _| core.request_pair(&id)
+                                })
+                                .into_any_element(),
+                            _ => crate::app::pill(SharedString::from(format!("forget-{id}")), "Forget", s, false)
+                                .on_click({
+                                    let core = core.clone();
+                                    let id = id.clone();
+                                    move |_, _, _| core.remove_device(&id)
+                                })
+                                .into_any_element(),
+                        };
+                        div()
+                            .px(px(14.))
+                            .py(px(10.))
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
+                            .child(device_tile(&d.device_type, px(30.), s))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .child(div().text_size(px(13.)).truncate().child(d.name.clone()))
+                                    .child(div().text_size(px(11.)).text_color(s.text_muted).child(status)),
+                            )
+                            .when_some(d.battery.clone().filter(|_| d.reachable), |e, b| e.child(widgets::battery(b.charge, b.charging, s)))
+                            .child(action)
+                            .into_any_element()
+                    })
+                    .collect();
+                let empty = rows.is_empty();
+                vec![Self::group(
+                    "DEVICES",
+                    if empty {
+                        vec![div().p(px(14.)).text_size(px(12.5)).text_color(s.text_muted).child("No devices found yet.").into_any_element()]
+                    } else {
+                        rows
+                    },
+                    s,
+                )
+                .into_any_element()]
+            }
+            Tab::About => {
+                let core = cx.global::<CoreHandle>().0.clone();
+                let id = core.identity();
+                let mono = |t: String| div().text_size(px(11.)).font_family("Menlo").text_color(s.text_muted).child(t);
+                vec![
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(px(6.))
+                        .py(px(10.))
+                        .child(device_tile("phone", px(56.), s))
+                        .child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).child("Tandem"))
+                        .child(div().text_size(px(12.)).text_color(s.text_muted).child(format!("Version {}", env!("CARGO_PKG_VERSION"))))
+                        .child(div().text_size(px(12.)).text_color(s.text_muted).child("KDE Connect–compatible · protocol v8"))
+                        .into_any_element(),
+                    Self::group(
+                        "IDENTITY",
+                        vec![
+                            Self::row("Device ID", None, mono(id.device_id.clone()), s).into_any_element(),
+                            Self::row("Listening port", None, mono(core.tcp_port().to_string()), s).into_any_element(),
+                            div()
+                                .px(px(14.))
+                                .py(px(10.))
+                                .flex()
+                                .flex_col()
+                                .gap(px(4.))
+                                .child(div().text_size(px(13.)).child("Certificate fingerprint (SHA-256)"))
+                                .child(mono(core.fingerprint()))
+                                .into_any_element(),
+                        ],
+                        s,
+                    )
+                    .into_any_element(),
+                ]
+            }
+        }
+    }
+}
+
+impl Render for SettingsView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let s = cx.global::<Style>().clone();
+        let tabs: Vec<AnyElement> = Tab::ALL
+            .into_iter()
+            .map(|t| {
+                let active = t == self.tab;
+                div()
+                    .id(SharedString::from(format!("tab-{}", t.label())))
+                    .mx(px(8.))
+                    .px(px(10.))
+                    .py(px(6.))
+                    .rounded(px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(px(9.))
+                    .cursor_pointer()
+                    .when(active, |d| d.bg(s.selection).text_color(s.selection_text))
+                    .when(!active, |d| {
+                        let h = s.hover;
+                        d.hover(move |d| d.bg(h))
+                    })
+                    .child(icon(t.icon(), px(15.), if active { s.selection_text } else { s.accent }))
+                    .child(div().text_size(px(13.)).child(t.label()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.tab = t;
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        let content = self.render_tab(&s, cx);
+        div()
+            .size_full()
+            .flex()
+            .font_family(s.font.clone())
+            .text_color(s.text)
+            .bg(s.canvas)
+            .child(
+                div()
+                    .w(px(190.))
+                    .h_full()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .bg(s.chrome)
+                    .border_r_1()
+                    .border_color(s.hairline)
+                    .child(div().id("settings-drag").h(px(48.)).on_mouse_down(MouseButton::Left, |_, w, _| w.start_window_move()))
+                    .children(tabs),
+            )
+            .child(
+                div()
+                    .id("settings-content")
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_y_scroll()
+                    .bg(s.content)
+                    .child(
+                        div()
+                            .id("settings-title")
+                            .h(px(48.))
+                            .px(px(24.))
+                            .flex()
+                            .items_center()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::BOLD)
+                            .on_mouse_down(MouseButton::Left, |_, w, _| w.start_window_move())
+                            .child(self.tab.label()),
+                    )
+                    .child(div().px(px(24.)).pb(px(24.)).flex().flex_col().gap(px(18.)).children(content)),
+            )
+    }
+}

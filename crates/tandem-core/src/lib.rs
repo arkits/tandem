@@ -1,6 +1,7 @@
 //! Tandem core: a KDE Connect (protocol v8) implementation.
 
 pub mod contacts;
+pub mod db;
 pub mod fakephone;
 mod core;
 pub mod identity;

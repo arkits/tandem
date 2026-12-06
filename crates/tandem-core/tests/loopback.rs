@@ -33,6 +33,7 @@ fn desktop(port: u16) -> Config {
         enable_udp: false,
         enable_mdns: false,
         tcp_ports: (port, port + 9),
+        sync_settle: Duration::ZERO,
         ..Config::default()
     }
 }
@@ -172,4 +173,40 @@ async fn reconnect_requires_pinned_cert() {
     })
     .await;
     assert!(log.contains(&phone_id));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn history_persists_across_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let phone_sim = FakePhone::new();
+    let mut pcfg = phone_sim.config("Fake Pixel").unwrap();
+    pcfg.enable_udp = false;
+    pcfg.enable_mdns = false;
+    pcfg.tcp_ports = (47716, 47725);
+    let (phone, prx) = Core::start(pcfg).unwrap();
+    let phone_id = phone.identity().device_id.clone();
+
+    let cfg = |port| Config {
+        data_dir: Some(dir.path().to_path_buf()),
+        enable_udp: false,
+        enable_mdns: false,
+        tcp_ports: (port, port + 9),
+        ..Config::default()
+    };
+    {
+        let (mac, mrx) = Core::start(cfg(48716)).unwrap();
+        mac.connect_to(SocketAddr::from(([127, 0, 0, 1], phone.tcp_port())), Some(phone_id.clone()));
+        wait_for(&mrx, |e| matches!(e, Event::DeviceChanged(d) if d.reachable).then_some(())).await;
+        mac.request_pair(&phone_id);
+        wait_for(&prx, |e| matches!(e, Event::PairRequested { .. }).then_some(())).await;
+        phone.accept_pair(&mac.identity().device_id);
+        poll(|| mac.conversations(&phone_id).len() == 5 && mac.contacts(&phone_id).len() == 4).await;
+    }
+    // A second engine on the same data dir sees the history before connecting.
+    let (mac2, _rx2) = Core::start(cfg(49716)).unwrap();
+    let convs = mac2.conversations(&phone_id);
+    assert_eq!(convs.len(), 5);
+    assert_eq!(convs[0].display_name, "Maya Patel");
+    assert_eq!(mac2.contacts(&phone_id).len(), 4);
+    assert!(!mac2.device(&phone_id).unwrap().reachable);
 }
