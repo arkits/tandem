@@ -371,9 +371,19 @@ impl Core {
     }
 
     async fn broadcast_loop(self) {
+        self.refresh_discovery();
         loop {
-            self.refresh_discovery();
             tokio::time::sleep(Duration::from_secs(120)).await;
+            // Android re-dials on every broadcast; only announce when a paired
+            // device is missing or nothing is connected yet.
+            let needed = {
+                let st = self.inner.state.lock();
+                st.devices.values().all(|d| d.link.is_none())
+                    || st.devices.values().any(|d| d.pair_state == PairState::Paired && d.link.is_none())
+            };
+            if needed {
+                self.refresh_discovery();
+            }
         }
     }
 
@@ -678,16 +688,22 @@ impl Core {
             }
         }
 
-        {
+        let was_current = {
             let mut st = self.inner.state.lock();
-            if let Some(d) = st.devices.get_mut(&peer_id) {
-                if d.link.as_ref().is_some_and(|l| l.id == link_id) {
+            match st.devices.get_mut(&peer_id) {
+                Some(d) if d.link.as_ref().is_some_and(|l| l.id == link_id) => {
                     d.link = None;
                     if matches!(d.pair_state, PairState::Requested | PairState::RequestedByPeer) {
                         d.pair_state = PairState::NotPaired;
                     }
+                    true
                 }
+                _ => false,
             }
+        };
+        if !was_current {
+            // Replaced by a newer link to the same device.
+            return Ok(());
         }
         self.log(format!("disconnected from {peer_id}"));
         self.emit_device(&peer_id);
@@ -794,12 +810,18 @@ impl Core {
     }
 
     fn handle_sms(&self, device_id: &str, p: &Packet) {
-        let msgs: Vec<SmsMessage> = p
-            .body
-            .get("messages")
-            .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(SmsMessage::from_json).collect())
-            .unwrap_or_default();
+        let raw = p.body.get("messages").and_then(Value::as_array).cloned().unwrap_or_default();
+        let msgs: Vec<SmsMessage> = raw.iter().filter_map(SmsMessage::from_json).collect();
+        if msgs.len() != raw.len() {
+            let keys: Vec<String> = raw
+                .iter()
+                .filter(|v| SmsMessage::from_json(v).is_none())
+                .take(3)
+                .map(|v| v.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>().join(",")).unwrap_or_default())
+                .collect();
+            self.log(format!("sms: dropped {} of {} messages; keys: {keys:?}", raw.len() - msgs.len(), raw.len()));
+        }
+        tracing::debug!(count = msgs.len(), threads = ?msgs.iter().map(|m| m.thread_id).collect::<std::collections::BTreeSet<_>>(), "sms packet");
         if msgs.is_empty() {
             return;
         }

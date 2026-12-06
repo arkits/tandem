@@ -71,6 +71,7 @@ pub struct TandemApp {
     connected_at: HashMap<String, Instant>,
     announced: HashSet<String>,
     focus: FocusHandle,
+    auto_open_after: Option<Instant>,
     _subs: Vec<Subscription>,
 }
 
@@ -133,10 +134,18 @@ impl TandemApp {
         })
         .detach();
 
-        // Expire toasts.
-        cx.spawn(async move |this, cx| loop {
+        // Expire toasts; auto-open the newest thread once sync settles.
+        cx.spawn_in(window, async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_millis(500)).await;
-            let alive = this.update(cx, |this, cx| {
+            let alive = this.update_in(cx, |this, window, cx| {
+                if this.auto_open_after.is_some_and(|t| t.elapsed() > Duration::from_millis(1500)) {
+                    this.auto_open_after = None;
+                    if this.thread.is_none() && !this.composing_new {
+                        if let Some(first) = this.conversations.first().map(|c| c.thread_id) {
+                            this.open_thread(first, window, cx);
+                        }
+                    }
+                }
                 if this.toast.as_ref().is_some_and(|(_, t)| t.elapsed() > Duration::from_secs(4)) {
                     this.toast = None;
                     cx.notify();
@@ -173,6 +182,7 @@ impl TandemApp {
             connected_at: HashMap::new(),
             announced: HashSet::new(),
             focus: cx.focus_handle(),
+            auto_open_after: None,
             _subs: subs,
         };
         app.auto_select_device();
@@ -241,7 +251,7 @@ impl TandemApp {
                 });
                 // Prefer a paired device over an unpaired one we happened to select first.
                 if let Some(cur) = self.current() {
-                    if cur.pair_state != PairState::Paired {
+                    if cur.pair_state != PairState::Paired || !cur.reachable {
                         if let Some(p) = self.devices.iter().find(|d| d.pair_state == PairState::Paired && d.reachable) {
                             let id = p.id.clone();
                             self.select_device(id);
@@ -293,10 +303,9 @@ impl TandemApp {
                             self.reload_thread(false);
                         }
                     } else if !self.composing_new {
-                        // Like Messages.app: open the most recent conversation.
-                        if let Some(first) = self.conversations.first().map(|c| c.thread_id) {
-                            self.open_thread(first, window, cx);
-                        }
+                        // Like Messages.app: open the most recent conversation, once the
+                        // initial sync has gone quiet.
+                        self.auto_open_after = Some(Instant::now());
                     }
                 }
             }
