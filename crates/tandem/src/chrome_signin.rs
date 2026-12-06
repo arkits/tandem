@@ -109,24 +109,14 @@ pub fn open() -> bool {
     let mut cur = CURRENT.lock().unwrap();
     if let Some(s) = cur.as_ref() {
         if matches!(*s.state.lock().unwrap(), State::Running) {
-            let _ = Command::new("open")
-                .args([
-                    "-a",
-                    browser().map_or("Google Chrome", |b| b.app),
-                    START_URL,
-                ])
-                .status();
+            open_in(browser().map_or("Google Chrome", |b| b.app));
             return true;
         }
     }
     let Some(b) = browser() else {
         return false;
     };
-    if !Command::new("open")
-        .args(["-a", b.app, START_URL])
-        .status()
-        .is_ok_and(|s| s.success())
-    {
+    if !open_in(b.app) {
         return false;
     }
     *LAST_ERROR.lock().unwrap() = None;
@@ -153,6 +143,20 @@ pub fn open() -> bool {
     true
 }
 
+/// Open the sign-in page in `app` without waiting on the UI thread.
+fn open_in(app: &str) -> bool {
+    match Command::new("open").args(["-a", app, START_URL]).spawn() {
+        Ok(mut child) => {
+            std::thread::spawn(move || child.wait());
+            true
+        }
+        Err(e) => {
+            tracing::warn!("opening {app}: {e}");
+            false
+        }
+    }
+}
+
 pub fn is_open() -> bool {
     CURRENT
         .lock()
@@ -166,13 +170,15 @@ pub fn poll() -> Poll {
     let Some(s) = cur.as_ref() else {
         return Poll::Closed;
     };
-    let finished = match std::mem::replace(&mut *s.state.lock().unwrap(), State::Closed) {
-        State::Running => {
-            *s.state.lock().unwrap() = State::Running;
+    let finished = {
+        let mut st = s.state.lock().unwrap();
+        if matches!(*st, State::Running) {
             return Poll::Pending;
         }
-        State::Closed => Poll::Closed,
-        State::Done(c) => Poll::Done(c),
+        match std::mem::replace(&mut *st, State::Closed) {
+            State::Done(c) => Poll::Done(c),
+            _ => Poll::Closed,
+        }
     };
     *cur = None;
     finished
@@ -354,6 +360,19 @@ mod tests {
     use super::*;
     use aes::cipher::{block_padding::Pkcs7, BlockEncryptMut, KeyIvInit};
     use sha1::Digest;
+
+    #[test]
+    fn poll_reports_progress_without_deadlocking() {
+        let state = Arc::new(Mutex::new(State::Running));
+        *CURRENT.lock().unwrap() = Some(Session { state: state.clone(), cancel: Arc::new(AtomicBool::new(false)) });
+        assert!(matches!(poll(), Poll::Pending));
+        assert!(matches!(poll(), Poll::Pending));
+        assert!(is_open());
+        *state.lock().unwrap() = State::Done(HashMap::from([("SID".to_string(), "s".to_string())]));
+        assert!(matches!(poll(), Poll::Done(c) if c["SID"] == "s"));
+        assert!(matches!(poll(), Poll::Closed));
+        assert!(!is_open());
+    }
 
     #[test]
     fn decrypts_chrome_cookie_values() {
