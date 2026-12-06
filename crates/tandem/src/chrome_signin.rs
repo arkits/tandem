@@ -76,6 +76,15 @@ fn installed(app: &str) -> bool {
     Path::new("/Applications").join(&name).exists() || home.is_some_and(|p| p.exists())
 }
 
+/// Whether macOS lets Tandem read the browser's profile. Chrome's data folder
+/// is protected; reading it needs Full Disk Access.
+pub fn can_read() -> bool {
+    match (browser(), app_support()) {
+        (Some(b), Some(support)) => std::fs::File::open(support.join(b.dir).join("Local State")).is_ok(),
+        _ => false,
+    }
+}
+
 /// The first installed Chromium browser that has a profile on disk.
 pub fn browser() -> Option<&'static Browser> {
     let support = app_support()?;
@@ -242,8 +251,15 @@ fn watch(b: &Browser, cancel: &AtomicBool) -> Result<HashMap<String, String>, St
     }
 }
 
-/// Profile folders: Default, Profile 1, …
+/// Profile folders: Default, Profile 1, … as listed in "Local State".
 fn profiles(root: &Path) -> Vec<PathBuf> {
+    let state: serde_json::Value = std::fs::read_to_string(root.join("Local State"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    if let Some(cache) = state["profile"]["info_cache"].as_object() {
+        return cache.keys().map(|k| root.join(k)).filter(|p| p.join("Cookies").exists()).collect();
+    }
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
     };

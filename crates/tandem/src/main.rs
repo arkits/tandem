@@ -2,6 +2,7 @@
 
 mod app;
 mod assets;
+mod chrome_fresh;
 mod chrome_signin;
 mod desktop;
 mod google_signin;
@@ -16,18 +17,22 @@ mod widgets;
 use tandem_core::{Config, Core};
 
 fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_env("TANDEM_LOG")
-                .unwrap_or_else(|_| "warn".into()),
-        )
-        .init();
-
     let data_dir = std::env::var_os("TANDEM_DATA_DIR")
         .map(std::path::PathBuf::from)
         .or_else(Config::default_data_dir)
         .ok_or_else(|| anyhow::anyhow!("no data directory"))?;
     std::fs::create_dir_all(&data_dir)?;
+
+    // Launched from Finder there's no terminal, so log to tandem.log instead.
+    let filter = tracing_subscriber::EnvFilter::try_from_env("TANDEM_LOG").unwrap_or_else(|_| "info,gpui=warn".into());
+    let log_file = (!std::io::IsTerminal::is_terminal(&std::io::stderr()))
+        .then(|| std::fs::File::create(data_dir.join("tandem.log")).ok())
+        .flatten();
+    match log_file {
+        Some(f) => tracing_subscriber::fmt().with_env_filter(filter).with_ansi(false).with_writer(std::sync::Mutex::new(f)).init(),
+        None => tracing_subscriber::fmt().with_env_filter(filter).init(),
+    }
+
     let prefs = settings::Settings::load(data_dir.join("settings.json"));
 
     let flags = std::sync::Arc::new(desktop::Flags::default());

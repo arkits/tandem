@@ -23,6 +23,7 @@ tandem-core = { version = "0.1.0", path = "../tandem-core" }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 tray-icon = "0.28.0"
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6.2"

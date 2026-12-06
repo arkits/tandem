@@ -275,7 +275,7 @@ impl Core {
         }
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
+            .stderr(Stdio::piped())
             .kill_on_drop(true);
         let mut child = match cmd.spawn() {
             Ok(c) => c,
@@ -287,6 +287,15 @@ impl Core {
         let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             return;
         };
+        // The helper's own log goes into Tandem's.
+        if let Some(stderr) = child.stderr.take() {
+            self.inner.rt.spawn(async move {
+                let mut lines = BufReader::new(stderr).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    tracing::info!(target: "tandem_gm", "{line}");
+                }
+            });
+        }
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
         {
             let mut gm = self.inner.gm.lock();
