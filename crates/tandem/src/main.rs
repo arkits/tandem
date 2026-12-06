@@ -2,6 +2,7 @@
 
 mod app;
 mod assets;
+mod chrome_signin;
 mod google_signin;
 mod hub;
 mod images;

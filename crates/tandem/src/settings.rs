@@ -447,7 +447,7 @@ impl SettingsView {
         let signing_in = crate::google_signin::is_open();
         let (label, detail): (&str, String) = match gm.state {
             GmState::Unavailable => ("Not installed", "The tandem-gm helper wasn't found next to Tandem. Build the app with scripts/bundle-macos.sh.".into()),
-            GmState::LoggedOut if signing_in => ("Signing in…", "Finish signing in to Google in the window that opened.".into()),
+            GmState::LoggedOut if signing_in => ("Signing in…", "Finish signing in to Google in the browser window that opened.".into()),
             GmState::LoggedOut => ("Not linked", "Link Google Messages to see RCS chats.".into()),
             GmState::Pairing if gm.emoji.is_some() => ("Confirm on your phone", "Tap the matching emoji in Google Messages.".into()),
             GmState::Pairing if gm.qr.is_some() => ("Waiting for your phone", "Scan the code below.".into()),

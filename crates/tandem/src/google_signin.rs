@@ -5,8 +5,14 @@
 //! the user signs in there, and the Google cookies it ends up with are handed
 //! to the `tandem-gm` helper, which then asks the phone to confirm an emoji.
 //! The window uses a throwaway cookie store, so nothing stays behind.
+//!
+//! WebKit windows can't use google.com passkeys, so when Chrome (or another
+//! Chromium browser) is installed the sign-in happens there instead; see
+//! `chrome_signin`. This window is the fallback.
 
 use std::collections::HashMap;
+
+pub const START_URL: &str = "https://accounts.google.com/AccountChooser?continue=https://messages.google.com/web/config";
 
 /// Cookies libgm needs, with the domain each one must come from.
 const COOKIES: &[(&str, &str, bool)] = &[
@@ -50,26 +56,43 @@ pub fn pick(all: &[(String, String, String)]) -> Option<HashMap<String, String>>
     Some(out)
 }
 
-#[cfg(target_os = "macos")]
-pub use mac::{close, is_open, open, poll};
-
-#[cfg(not(target_os = "macos"))]
+/// Start sign-in: in a Chromium browser if there is one, else a WebKit window.
 pub fn open() -> bool {
-    false
+    crate::chrome_signin::open() || webkit::open()
 }
-#[cfg(not(target_os = "macos"))]
+
 pub fn is_open() -> bool {
-    false
+    crate::chrome_signin::is_open() || webkit::is_open()
 }
-#[cfg(not(target_os = "macos"))]
+
 pub fn poll() -> Poll {
-    Poll::Closed
+    match crate::chrome_signin::poll() {
+        Poll::Closed => webkit::poll(),
+        other => other,
+    }
 }
+
+pub fn close() {
+    crate::chrome_signin::close();
+    webkit::close();
+}
+
 #[cfg(not(target_os = "macos"))]
-pub fn close() {}
+mod webkit {
+    pub fn open() -> bool {
+        false
+    }
+    pub fn is_open() -> bool {
+        false
+    }
+    pub fn poll() -> super::Poll {
+        super::Poll::Closed
+    }
+    pub fn close() {}
+}
 
 #[cfg(target_os = "macos")]
-mod mac {
+mod webkit {
     use std::cell::RefCell;
     use std::ptr::NonNull;
     use std::rc::Rc;
@@ -81,9 +104,7 @@ mod mac {
     use objc2_foundation::{NSArray, NSHTTPCookie, NSPoint, NSRect, NSSize, NSString, NSURLRequest, NSURL};
     use objc2_web_kit::{WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
 
-    use super::{pick, Poll};
-
-    const START: &str = "https://accounts.google.com/AccountChooser?continue=https://messages.google.com/web/config";
+    use super::{pick, Poll, START_URL as START};
     // Google refuses sign-in from browsers it doesn't recognise; WKWebView's
     // default user agent lacks the Safari version token.
     const USER_AGENT: &str =
