@@ -15,6 +15,9 @@ use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::mpsc;
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
+#[path = "gm.rs"]
+mod gm;
+
 use crate::contacts::parse_vcard;
 use crate::db::Db;
 use crate::identity::{is_valid_device_id, Identity};
@@ -56,6 +59,11 @@ pub struct Config {
     /// After connecting, messages that arrive within this window are treated as
     /// catch-up sync, not live messages (no `SmsReceived`).
     pub sync_settle: Duration,
+    /// Path to the `tandem-gm` helper (Google Messages / RCS). Defaults to
+    /// `$TANDEM_GM_BIN` or `tandem-gm` next to the executable.
+    pub gm_binary: Option<PathBuf>,
+    /// Run the helper with sample data instead of contacting Google.
+    pub gm_fake: bool,
 }
 
 pub fn desktop_incoming_capabilities() -> Vec<String> {
@@ -109,6 +117,8 @@ impl Default for Config {
             outgoing_capabilities: desktop_outgoing_capabilities(),
             hook: None,
             sync_settle: Duration::from_secs(10),
+            gm_binary: None,
+            gm_fake: false,
         }
     }
 }
@@ -195,6 +205,7 @@ struct Inner {
     udp: Mutex<Option<Arc<UdpSocket>>>,
     mdns: Mutex<Option<mdns_sd::ServiceDaemon>>,
     db: Option<Db>,
+    gm: Mutex<gm::Gm>,
 }
 
 /// Cheap to clone handle to the engine. All methods are non-blocking.
@@ -294,6 +305,7 @@ impl Core {
             mdns: Mutex::new(None),
             db,
             config,
+            gm: Mutex::new(gm::Gm::default()),
         });
         let core = Core { inner };
 
@@ -329,6 +341,8 @@ impl Core {
                 core.log(format!("mDNS unavailable: {e}"));
             }
         }
+
+        core.start_gm();
 
         // Announce known paired devices so UIs can list them right away.
         for snap in core.devices() {
@@ -936,6 +950,10 @@ impl Core {
             }
             self.emit(Event::SmsChanged { device_id: device_id.into(), thread_ids: changed });
         }
+        if !fresh.is_empty() && self.gm_applies(device_id) {
+            // Google Messages announces new messages for this phone itself.
+            return;
+        }
         for m in fresh {
             self.emit(Event::SmsReceived { device_id: device_id.into(), message: m });
         }
@@ -1275,11 +1293,20 @@ impl Core {
     }
 
     pub fn request_conversations(&self, device_id: &str) -> bool {
+        if self.gm_applies(device_id) {
+            return self.gm_request_conversations();
+        }
         self.send(device_id, "kdeconnect.sms.request_conversations", json!({}))
     }
 
     /// Request messages of a thread. With `before`, asks for messages older than that timestamp.
     pub fn request_thread(&self, device_id: &str, thread_id: i64, before: Option<i64>, count: i64) -> bool {
+        if self.gm_applies(device_id) {
+            if before.is_none() {
+                self.gm_mark_read(thread_id);
+            }
+            return self.gm_request_thread(thread_id, before.is_some(), count);
+        }
         let mut body = json!({ "threadID": thread_id, "numberToRequest": count });
         if let Some(ts) = before {
             body["rangeStartTimestamp"] = json!(ts);
@@ -1289,11 +1316,19 @@ impl Core {
 
     /// Request older history for a thread, based on what we already have.
     pub fn load_older(&self, device_id: &str, thread_id: i64, count: i64) -> bool {
+        if self.gm_applies(device_id) {
+            return self.gm_request_thread(thread_id, true, count);
+        }
         let oldest = self.with_dev(device_id, |d| d.messages.oldest_date(thread_id)).flatten();
         self.request_thread(device_id, thread_id, oldest, count)
     }
 
+    /// Send a text. Goes through Google Messages (SMS or RCS, as the phone decides)
+    /// when that is linked for this device, otherwise KDE Connect SMS.
     pub fn send_sms(&self, device_id: &str, addresses: &[String], body: &str, sub_id: Option<i64>) -> bool {
+        if self.gm_applies(device_id) {
+            return self.gm_send_text(addresses, body);
+        }
         let addrs: Vec<Value> = addresses.iter().map(|a| json!({ "address": a })).collect();
         let mut b = json!({ "version": 2, "addresses": addrs, "messageBody": body });
         if let Some(s) = sub_id.filter(|s| *s >= 0) {
@@ -1372,6 +1407,9 @@ impl Core {
     }
 
     pub fn conversations(&self, device_id: &str) -> Vec<Conversation> {
+        if self.gm_applies(device_id) {
+            return self.gm_conversations(device_id);
+        }
         let st = self.inner.state.lock();
         st.devices
             .get(device_id)
@@ -1380,19 +1418,30 @@ impl Core {
     }
 
     pub fn thread(&self, device_id: &str, thread_id: i64) -> Vec<SmsMessage> {
+        if self.gm_applies(device_id) {
+            return self.gm_with_store(|s| s.thread(thread_id));
+        }
         self.with_dev(device_id, |d| d.messages.thread(thread_id)).unwrap_or_default()
     }
 
     pub fn thread_len(&self, device_id: &str, thread_id: i64) -> usize {
+        if self.gm_applies(device_id) {
+            return self.gm_with_store(|s| s.thread_len(thread_id));
+        }
         self.with_dev(device_id, |d| d.messages.thread_len(thread_id)).unwrap_or(0)
     }
 
     pub fn search_messages(&self, device_id: &str, query: &str, limit: usize) -> Vec<SmsMessage> {
+        if self.gm_applies(device_id) {
+            return self.gm_with_store(|s| s.search(query, limit));
+        }
         self.with_dev(device_id, |d| d.messages.search(query, limit)).unwrap_or_default()
     }
 
     pub fn contact_name(&self, device_id: &str, address: &str) -> String {
-        self.with_dev(device_id, |d| d.contacts.display_name(address))
+        let known = self.with_dev(device_id, |d| d.contacts.lookup(address).map(|c| c.name.clone())).flatten().filter(|n| !n.is_empty());
+        known
+            .or_else(|| self.gm_name(address))
             .unwrap_or_else(|| address.to_string())
     }
 

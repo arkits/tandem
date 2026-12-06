@@ -53,10 +53,20 @@ fn side_effects(e: &Event, cx: &mut App) {
             if !(main_active && viewing == Some((device_id.clone(), message.thread_id))) {
                 let who = message.addresses.first().map(|a| core.contact_name(device_id, a)).unwrap_or_default();
                 let body = if message.body.is_empty() { "Attachment".to_string() } else { message.body.clone() };
+                // Group chats: the group's name as the title, the sender below it.
+                let group = message
+                    .is_group()
+                    .then(|| core.conversations(device_id).into_iter().find(|c| c.thread_id == message.thread_id))
+                    .flatten()
+                    .map(|c| c.display_name);
+                let (title, subtitle) = match group {
+                    Some(g) => (g, who),
+                    None => (who, String::new()),
+                };
                 platform::notify(
                     Target::Thread { device: device_id.clone(), thread: message.thread_id },
-                    &who,
-                    "",
+                    &title,
+                    &subtitle,
                     &body,
                     &format!("sms-{}", message.thread_id),
                 );
@@ -78,6 +88,9 @@ fn side_effects(e: &Event, cx: &mut App) {
             let name = core.device(device_id).map(|d| d.name).unwrap_or_default();
             platform::notify(Target::App, "Pairing request", &name, &format!("Code {verification_key}"), "pairing");
             crate::app::open_main(cx);
+        }
+        Event::SendFailed { reason, .. } if !crate::app::main_window_active(cx) => {
+            platform::notify(Target::App, "Message not sent", "", reason, "errors");
         }
         Event::Ping { device_id, message } => {
             let name = core.device(device_id).map(|d| d.name).unwrap_or_default();

@@ -25,6 +25,7 @@ fn main() -> anyhow::Result<()> {
     let prefs = settings::Settings::load(data_dir.join("settings.json"));
 
     let mut config = Config { data_dir: Some(data_dir), name: prefs.device_name.clone(), ..Config::default() };
+    config.gm_fake = std::env::var_os("TANDEM_GM_FAKE").is_some();
     if std::env::var_os("TANDEM_NO_DISCOVERY").is_some() {
         config.enable_mdns = false;
         config.enable_udp = false;

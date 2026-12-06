@@ -8,7 +8,7 @@ use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
-use tandem_core::{Core, PairState};
+use tandem_core::{Core, GmState, PairState};
 
 use crate::style::{Style, StyleKind};
 use crate::widgets::{self, device_tile, icon, segment, segmented, toggle, Icon};
@@ -117,17 +117,19 @@ enum Tab {
     Appearance,
     Notifications,
     Devices,
+    Rcs,
     About,
 }
 
 impl Tab {
-    const ALL: [Tab; 5] = [Tab::General, Tab::Appearance, Tab::Notifications, Tab::Devices, Tab::About];
+    const ALL: [Tab; 6] = [Tab::General, Tab::Appearance, Tab::Notifications, Tab::Devices, Tab::Rcs, Tab::About];
     fn label(self) -> &'static str {
         match self {
             Tab::General => "General",
             Tab::Appearance => "Appearance",
             Tab::Notifications => "Notifications",
             Tab::Devices => "Devices",
+            Tab::Rcs => "RCS",
             Tab::About => "About",
         }
     }
@@ -137,6 +139,7 @@ impl Tab {
             Tab::Appearance => Icon::Palette,
             Tab::Notifications => Icon::Bell,
             Tab::Devices => Icon::Phone,
+            Tab::Rcs => Icon::Messages,
             Tab::About => Icon::Info,
         }
     }
@@ -395,6 +398,7 @@ impl SettingsView {
                 )
                 .into_any_element()]
             }
+            Tab::Rcs => self.render_rcs(s, cx),
             Tab::About => {
                 let core = cx.global::<CoreHandle>().0.clone();
                 let id = core.identity();
@@ -433,6 +437,121 @@ impl SettingsView {
             }
         }
     }
+}
+
+impl SettingsView {
+    fn render_rcs(&mut self, s: &Style, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let core = cx.global::<CoreHandle>().0.clone();
+        let gm = core.gm_status();
+        let text = |t: &str| div().text_size(px(12.)).text_color(s.text_muted).child(t.to_string());
+        let (label, detail): (&str, String) = match gm.state {
+            GmState::Unavailable => ("Not installed", "The tandem-gm helper wasn't found next to Tandem. Build the app with scripts/bundle-macos.sh.".into()),
+            GmState::LoggedOut => ("Not linked", "Link Google Messages to see RCS chats.".into()),
+            GmState::Pairing => ("Waiting for your phone", "Scan the code below.".into()),
+            GmState::Connecting => ("Connecting…", String::new()),
+            GmState::Connected => ("Linked", "SMS, MMS and RCS come from Google Messages.".into()),
+            GmState::Reconnecting => ("Reconnecting…", String::new()),
+            GmState::PhoneOffline => ("Phone not responding", "Linked, but your phone isn't answering. Check that it's online.".into()),
+            GmState::Error => ("Problem", String::new()),
+        };
+        let detail = if gm.detail.is_empty() { detail } else { gm.detail.clone() };
+        let device = core.devices().into_iter().find(|d| d.pair_state == PairState::Paired && d.device_type == "phone").map(|d| d.id);
+        let action: AnyElement = match gm.state {
+            GmState::Unavailable => div().into_any_element(),
+            GmState::LoggedOut => crate::app::pill("gm-link", "Link…", s, true)
+                .on_click({
+                    let core = core.clone();
+                    move |_, _, _| {
+                        core.gm_link(device.as_deref());
+                    }
+                })
+                .into_any_element(),
+            GmState::Pairing => crate::app::pill("gm-cancel", "Cancel", s, false)
+                .on_click({
+                    let core = core.clone();
+                    move |_, _, _| {
+                        core.gm_cancel_link();
+                    }
+                })
+                .into_any_element(),
+            _ => crate::app::pill("gm-unlink", "Unlink", s, false)
+                .on_click({
+                    let core = core.clone();
+                    move |_, _, _| {
+                        core.gm_unlink();
+                    }
+                })
+                .into_any_element(),
+        };
+        let mut out = vec![Self::group("GOOGLE MESSAGES", vec![Self::row(label, (!detail.is_empty()).then_some(detail.as_str()), action, s).into_any_element()], s)
+            .into_any_element()];
+        if let (GmState::Pairing, Some(url)) = (gm.state, gm.qr.as_deref()) {
+            out.push(
+                div()
+                    .flex()
+                    .gap(px(18.))
+                    .items_center()
+                    .child(qr_code(url))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.))
+                            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("On your phone"))
+                            .child(text("1. Open Google Messages"))
+                            .child(text("2. Tap your profile picture, then Device pairing"))
+                            .child(text("3. Tap QR code scanner and point it at this code"))
+                            .child(text("The code refreshes every 30 seconds.")),
+                    )
+                    .into_any_element(),
+            );
+        }
+        out.push(
+            Self::group(
+                "HOW IT WORKS",
+                vec![div()
+                    .p(px(14.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(text("KDE Connect only sees the phone's SMS and MMS, so RCS chats never reach it. Tandem can instead pair with Google Messages the way messages.google.com does, which shows SMS, MMS and RCS together and sends RCS when your phone would."))
+                    .child(text("Messages are relayed from your phone through Google's servers, so your phone needs to be online. Contacts, notifications and battery still come over KDE Connect."))
+                    .child(text("This uses Google's unofficial web protocol via libgm from mautrix-gmessages and may break when Google changes it. Unlinking also removes Tandem from Device pairing on the phone."))
+                    .into_any_element()],
+                s,
+            )
+            .into_any_element(),
+        );
+        out
+    }
+}
+
+/// A QR code drawn as runs of dark modules, on white so phones can read it in dark mode.
+fn qr_code(data: &str) -> AnyElement {
+    let Ok(code) = qrcode::QrCode::new(data.as_bytes()) else {
+        return div().into_any_element();
+    };
+    let n = code.width();
+    let colors = code.to_colors();
+    let m = px(3.5);
+    let mut grid = div().flex().flex_col();
+    for y in 0..n {
+        let mut row = div().flex().h(m);
+        let mut x = 0;
+        while x < n {
+            let dark = colors[y * n + x] == qrcode::Color::Dark;
+            let start = x;
+            while x < n && (colors[y * n + x] == qrcode::Color::Dark) == dark {
+                x += 1;
+            }
+            let w = m * (x - start) as f32;
+            row = row.child(div().w(w).h(m).when(dark, |d| d.bg(black())));
+        }
+        grid = grid.child(row);
+    }
+    div().flex_none().p(px(14.)).rounded(px(12.)).bg(white()).child(grid).into_any_element()
 }
 
 impl Render for SettingsView {

@@ -470,7 +470,12 @@ impl TandemApp {
                     self.notifications = self.core.notifications(&device_id);
                 }
             }
-            Event::SmsReceived { .. } | Event::Log(_) => return,
+            Event::SendFailed { device_id, reason } => {
+                if self.device.as_deref() == Some(&device_id) {
+                    self.toast(format!("Message not sent: {reason}"), cx);
+                }
+            }
+            Event::SmsReceived { .. } | Event::GmChanged(_) | Event::Log(_) => return,
         }
         cx.notify();
     }
@@ -485,7 +490,12 @@ impl TandemApp {
         self.loading_older = false;
         self.reload_thread(true, cx);
         self.core.request_thread(&dev, thread_id, None, 50);
-        self.composer.update(cx, |s, cx| s.focus(window, cx));
+        let rcs = self.core.conversations(&dev).iter().any(|c| c.thread_id == thread_id && c.rcs);
+        let hint = if rcs { "RCS Message" } else { "Text Message · SMS" };
+        self.composer.update(cx, |s, cx| {
+            s.set_placeholder(hint, window, cx);
+            s.focus(window, cx)
+        });
         self.update_viewing(window.is_window_active(), cx);
         cx.notify();
     }
@@ -1154,7 +1164,26 @@ impl TandemApp {
                     div()
                         .flex()
                         .flex_col()
-                        .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child(c.display_name.clone()))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child(c.display_name.clone()))
+                                .when(c.rcs, |d| {
+                                    d.child(
+                                        div()
+                                            .px(px(5.))
+                                            .rounded(px(4.))
+                                            .border_1()
+                                            .border_color(s.accent.opacity(0.5))
+                                            .text_color(s.accent)
+                                            .text_size(px(9.5))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child("RCS"),
+                                    )
+                                }),
+                        )
                         .when(c.display_name != c.addresses.join(", "), |d| {
                             d.child(div().text_size(px(11.)).text_color(s.text_muted).child(c.addresses.join(", ")))
                         }),

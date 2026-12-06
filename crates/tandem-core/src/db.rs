@@ -102,6 +102,22 @@ impl Db {
         Ok(())
     }
 
+    /// Save messages, first dropping earlier copies with the same uid (whose date may differ).
+    pub fn replace_messages(&self, device: &str, msgs: &[SmsMessage]) -> anyhow::Result<()> {
+        {
+            let mut conn = self.conn.lock();
+            let tx = conn.transaction()?;
+            {
+                let mut stmt = tx.prepare_cached("DELETE FROM messages WHERE device = ?1 AND thread_id = ?2 AND uid = ?3")?;
+                for m in msgs {
+                    stmt.execute(params![device, m.thread_id, m.uid])?;
+                }
+            }
+            tx.commit()?;
+        }
+        self.save_messages(device, msgs)
+    }
+
     pub fn load_messages(&self, device: &str) -> anyhow::Result<Vec<SmsMessage>> {
         let conn = self.conn.lock();
         let mut stmt = conn.prepare(

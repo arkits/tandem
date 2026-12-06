@@ -28,6 +28,35 @@ impl MessageStore {
         changed
     }
 
+    /// Insert messages whose timestamp may change between updates (Google Messages
+    /// sends a message again when its status changes). Replaces by uid.
+    pub fn upsert(&mut self, msgs: impl IntoIterator<Item = SmsMessage>) -> Vec<i64> {
+        let mut changed = Vec::new();
+        for m in msgs {
+            let t = self.threads.entry(m.thread_id).or_default();
+            let stale: Vec<(i64, i64)> = t.keys().filter(|k| k.1 == m.uid && k.0 != m.date).copied().collect();
+            let key = (m.date, m.uid);
+            if !stale.is_empty() || t.get(&key) != Some(&m) {
+                for k in stale {
+                    t.remove(&k);
+                }
+                if !changed.contains(&m.thread_id) {
+                    changed.push(m.thread_id);
+                }
+                t.insert(key, m);
+            }
+        }
+        changed
+    }
+
+    pub fn latest(&self, thread_id: i64) -> Option<&SmsMessage> {
+        self.threads.get(&thread_id)?.values().next_back()
+    }
+
+    pub fn clear(&mut self) {
+        self.threads.clear();
+    }
+
     pub fn thread(&self, thread_id: i64) -> Vec<SmsMessage> {
         self.threads
             .get(&thread_id)
@@ -79,6 +108,7 @@ impl MessageStore {
                     unread: !latest.read && !latest.is_outgoing(),
                     latest,
                     avatar,
+                    rcs: false,
                 })
             })
             .collect();

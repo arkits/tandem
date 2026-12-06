@@ -153,6 +153,8 @@ pub struct Conversation {
     pub latest: SmsMessage,
     pub unread: bool,
     pub avatar: Option<Arc<Vec<u8>>>,
+    /// Came from Google Messages and is an RCS chat.
+    pub rcs: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -202,6 +204,45 @@ pub enum Event {
     ContactsChanged { device_id: String },
     NotificationPosted { device_id: String, notification: PhoneNotification },
     NotificationRemoved { device_id: String, id: String },
+    /// Google Messages link state changed.
+    GmChanged(GmStatus),
+    /// A message could not be sent.
+    SendFailed { device_id: String, reason: String },
     /// Free-form diagnostics.
     Log(String),
+}
+
+/// State of the optional Google Messages link (RCS), see `gm.rs`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GmState {
+    /// The `tandem-gm` helper is not installed.
+    Unavailable,
+    LoggedOut,
+    /// Showing a QR code; waiting for the phone to scan it.
+    Pairing,
+    Connecting,
+    Connected,
+    Reconnecting,
+    /// Linked, but the phone isn't answering.
+    PhoneOffline,
+    Error,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GmStatus {
+    pub state: GmState,
+    /// Human-readable detail for the current state, if any.
+    pub detail: String,
+    /// Pairing URL to show as a QR code while `Pairing`.
+    pub qr: Option<String>,
+}
+
+impl GmStatus {
+    /// A session exists (it may be temporarily offline).
+    pub fn linked(&self) -> bool {
+        matches!(
+            self.state,
+            GmState::Connecting | GmState::Connected | GmState::Reconnecting | GmState::PhoneOffline | GmState::Error
+        )
+    }
 }

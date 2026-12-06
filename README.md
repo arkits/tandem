@@ -46,6 +46,12 @@ TANDEM_DATA_DIR=/tmp/tandem-dev TANDEM_NO_DISCOVERY=1 TANDEM_PEER=127.0.0.1:1760
 
 Run it as an app bundle (`scripts/run-macos.sh`, or `scripts/bundle-macos.sh release`) to get native notifications. They're grouped per conversation; clicking one opens the thread, and you can reply right from the banner. Run unbundled, macOS attributes banners to Script Editor.
 
+### RCS (optional)
+
+KDE Connect can't see RCS chats: the Android app only reads the phone's SMS/MMS database. Tandem can also pair with Google Messages the way messages.google.com does (Settings → RCS → Link, then scan the QR code in Google Messages → Device pairing). Once linked, conversations, history and sending for that phone go through Google Messages, so SMS, MMS and RCS appear together. Contacts, notifications and battery still come over KDE Connect.
+
+This runs `tandem-gm` (`sidecar/tandem-gm`), a small Go helper built on libgm from [mautrix-gmessages](https://github.com/mautrix/gmessages). It talks JSON lines over stdio to Tandem. Because it links libgm it is AGPL-3.0-or-later, and it ships as a separate program. `scripts/bundle-macos.sh` builds it when Go is installed. The protocol is unofficial, relays through Google's servers, and needs the phone online. `TANDEM_GM_FAKE=1` (plus `TANDEM_GM_FAKE_PAIRED=1`) serves sample RCS chats without contacting Google.
+
 Keyboard shortcuts: ⌘1 Messages, ⌘2 Notifications, ⌘N new message, ⌘, Settings, ⌘⇧L switch style.
 
 History and contacts are cached in SQLite (`~/Library/Application Support/dev.Tandem.Tandem/tandem.db`), so launches are instant and contacts sync incrementally.
@@ -56,4 +62,4 @@ Icons are [Lucide](https://lucide.dev) (ISC; see `crates/tandem/assets/LICENSE-L
 
 ## License
 
-GPL-3.0-or-later. See [LICENSE](LICENSE).
+GPL-3.0-or-later. See [LICENSE](LICENSE). The `sidecar/tandem-gm` helper is AGPL-3.0-or-later (see its LICENSE).

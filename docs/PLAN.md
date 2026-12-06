@@ -194,6 +194,7 @@ Testing strategy:
 
 - **Bluetooth is not needed for Messages.** The SMS plugin doesn't depend on the transport, and LAN carries everything. Bluetooth would only matter when there's no shared Wi-Fi, so it stays out of v1.
 - **RCS / reactions are not possible today.** The Android app reads only the system `Telephony` SMS/MMS provider. Google Messages keeps RCS chats in its own private database, so **RCS conversations will not appear**. Tapbacks/reactions show up only as the plain-text fallback SMS. Supporting RCS would require a phone-side change, which we're avoiding for now. MMS (pictures, group chats) is supported.
+  - *Update 2026-12-05:* RCS now works without a phone-side change by pairing with Google Messages for web through the `tandem-gm` helper (libgm from mautrix-gmessages, AGPL, run as a separate process). When linked, it becomes the message source for that phone. See the README's RCS section.
 - **Coexistence with Soduto / the KDE daemon:** it works. The UDP port 1716 is bound with `SO_REUSEPORT`, and TCP takes the next free port in 1716–1764. Each app has its own device ID, so the phone sees **two separate computers**. The cost is duplicate notifications on the Mac if both apps are paired. Plan: detect another KDE Connect client on the same host (an mDNS entry that resolves to us) and warn in onboarding.
 - **Android rate limits** connections per IP (1s). Simultaneous dial-ins get reset. The core retries once.
 
