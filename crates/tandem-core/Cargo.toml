@@ -1,0 +1,34 @@
+[package]
+name = "tandem-core"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+async-channel = "2.5.0"
+base64 = "0.23.1"
+directories = "6.0.0"
+hex = "0.4.3"
+hostname = "0.4.2"
+mdns-sd = "0.22.1"
+parking_lot = "0.12.5"
+rcgen = { version = "0.14.11", features = ["pem"] }
+rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-pki-types = "1.16.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.3"
+socket2 = "0.6.5"
+thiserror = "2.0.21"
+time = { version = "0.3.55", features = ["std"] }
+tokio = { version = "1.54.1", features = ["full"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12", "logging"] }
+tracing = "0.1.44"
+uuid = { version = "1.29.3", features = ["v4"] }
+x509-parser = "0.18.1"
+
+[dev-dependencies]
+async-channel = "2.5.0"
+tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["full"] }

@@ -2,15 +2,45 @@
 
 A polished, KDE Connect–compatible client for your phone and desktop, built for **macOS** first, with **Linux** and **Windows** to follow.
 
-Written in Rust. The UI uses [GPUI](https://www.gpui.rs/) and [gpui-component](https://github.com/longbridge/gpui-component).
+It is written in Rust. The UI uses [GPUI](https://www.gpui.rs/) via [gpui-kit](https://github.com/longbridge/gpui-kit) / [gpui-component](https://github.com/longbridge/gpui-component). Tandem works with the stock **KDE Connect** and **Zorin Connect** Android apps over protocol v8, with no changes on the phone.
 
-> **Status:** planning. See [docs/PLAN.md](docs/PLAN.md).
+> **Status:** proof of concept. Messages, notifications, pairing, battery and signal work against a real Android phone. See [docs/PLAN.md](docs/PLAN.md).
 
-## Why
+| Liquid Glass | Classic |
+|---|---|
+| ![Liquid Glass](docs/screenshots/liquid-glass.png) | ![Classic](docs/screenshots/classic.png) |
 
-- The official [KDE Connect](https://github.com/KDE/kdeconnect-kde) desktop client works, but its UI is not great on macOS.
-- Tandem aims for a first-class desktop app, with a **full Messages experience**: browse conversations, search history, MMS, and replies.
-- It works with the stock KDE Connect Android app over protocol v8. No changes are needed on your phone.
+![Notifications](docs/screenshots/notifications.png)
+
+## Layout
+
+```
+crates/tandem-core   protocol v8: discovery (UDP + mDNS), inverted-role mutual TLS,
+                     pairing, SMS/MMS, contacts (vCard), notifications, payloads
+crates/tandem        the GPUI desktop app, with composable styles (src/style.rs)
+crates/tandem-cli    headless client, plus a fake phone for UI work without hardware
+```
+
+## Run
+
+You need Rust (pinned in `rust-toolchain.toml`) and, on macOS, Xcode (for Metal).
+
+```sh
+cargo run -p tandem                         # the app
+cargo run -p tandem-cli -- devices          # discover devices
+cargo run -p tandem-cli -- pair "Pixel"     # pair from the terminal
+cargo run -p tandem-cli -- sms "Pixel"      # list conversations
+cargo test -p tandem-core                   # unit tests + loopback end-to-end tests
+```
+
+To develop the UI without a phone:
+
+```sh
+cargo run -p tandem-cli -- fake-phone --port 1760 --chatty 20 &
+TANDEM_DATA_DIR=/tmp/tandem-dev TANDEM_NO_DISCOVERY=1 TANDEM_PEER=127.0.0.1:1760 cargo run -p tandem
+```
+
+Keyboard shortcuts: ⌘1 Messages, ⌘2 Notifications, ⌘N new message, ⌘⇧L switch style.
 
 ## License
 

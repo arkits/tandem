@@ -1,0 +1,15 @@
+//! Tandem core: a KDE Connect (protocol v8) implementation.
+
+pub mod contacts;
+pub mod fakephone;
+mod core;
+pub mod identity;
+pub mod model;
+pub mod packet;
+pub mod sms;
+pub mod store;
+pub mod tls;
+
+pub use crate::core::{Config, Core, PacketHook};
+pub use model::*;
+pub use packet::Packet;

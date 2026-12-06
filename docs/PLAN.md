@@ -176,3 +176,38 @@ Testing strategy:
 - **Local Network privacy prompts and firewalls**: onboarding plus a manual-IP fallback.
 - **License**: see Q1. Copying KDE or Soduto code makes the project GPL. A clean-room implementation from the protocol spec leaves the license choice open.
 - **GPUI maturity**: the API churns, accessibility (VoiceOver) is limited, and there are few non-Zed apps to learn from. Mitigation: keep `core` UI-agnostic so a UI swap is possible.
+
+---
+
+## Decisions (2026-12-05)
+
+| Topic | Decision |
+|---|---|
+| Phone side | Stock **KDE Connect** and **Zorin Connect** Android apps only. No protocol extensions and no companion app for now. |
+| Distribution | Deferred. |
+| Minimum macOS | 14+ |
+| Look & feel | macOS-native with Liquid Glass. Styles are **composable**: views read tokens from `style.rs`, and switching styles (Liquid Glass ↔ Classic) is live. |
+| Focus | **Messages + notification sync** come first. Other plugins come later. |
+| UI toolkit | gpui-kit 0.12 (Longbridge). The toolchain is pinned to Rust 1.100. |
+
+### Answers to open questions
+
+- **Bluetooth is not needed for Messages.** The SMS plugin doesn't depend on the transport, and LAN carries everything. Bluetooth would only matter when there's no shared Wi-Fi, so it stays out of v1.
+- **RCS / reactions are not possible today.** The Android app reads only the system `Telephony` SMS/MMS provider. Google Messages keeps RCS chats in its own private database, so **RCS conversations will not appear**. Tapbacks/reactions show up only as the plain-text fallback SMS. Supporting RCS would require a phone-side change, which we're avoiding for now. MMS (pictures, group chats) is supported.
+- **Coexistence with Soduto / the KDE daemon:** it works. The UDP port 1716 is bound with `SO_REUSEPORT`, and TCP takes the next free port in 1716–1764. Each app has its own device ID, so the phone sees **two separate computers**. The cost is duplicate notifications on the Mac if both apps are paired. Plan: detect another KDE Connect client on the same host (an mDNS entry that resolves to us) and warn in onboarding.
+- **Android rate limits** connections per IP (1s). Simultaneous dial-ins get reset. The core retries once.
+
+## POC status
+
+Done:
+- Protocol core with 13 tests, including loopback end-to-end tests (pairing, SMS sync and pagination, contacts, notification icon payloads, send, certificate-pinning rejection).
+- Real-device interop: TLS and identity exchange with a Pixel running stock KDE Connect.
+- GPUI app: sidebar (device, battery, signal, Ping, Find phone), conversation list (contacts, avatars, unread, search including message bodies), thread (bubbles, grouping, time headers, MMS thumbnails, paging to older messages on scroll-up), composer/send, new message, notifications (icons, reply, actions, dismiss), pairing (code display, accept/reject), and live switching between Liquid Glass and Classic.
+
+Next:
+1. SQLite cache + FTS5 so history is instant at launch and there's no full resync.
+2. Native notifications through UNUserNotificationCenter with inline reply. This needs an app bundle; the POC uses `osascript`.
+3. A menu bar extra with device status and recent messages.
+4. MMS full-size attachments (`sms.request_attachment`) and sending images.
+5. Telephony (incoming call banner, mute).
+6. Bundle and sign (cargo-bundle), plus a Keychain-stored private key.

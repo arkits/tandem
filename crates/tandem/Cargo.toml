@@ -1,0 +1,14 @@
+[package]
+name = "tandem"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+async-channel = "2.5.0"
+chrono = "0.4.45"
+gpui-kit = "0.12"
+tandem-core = { version = "0.1.0", path = "../tandem-core" }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
