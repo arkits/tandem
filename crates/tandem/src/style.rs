@@ -41,6 +41,8 @@ pub struct Style {
     pub content: Hsla,
     /// Controls sitting on a surface (search field, composer).
     pub control: Hsla,
+    /// Notification-style cards sitting on the content surface.
+    pub card: Hsla,
     pub hairline: Hsla,
     /// Top-edge specular highlight for glass.
     pub highlight: Hsla,
@@ -86,6 +88,7 @@ impl Style {
             chrome: if dark { c(0x232326, 1.0) } else { c(0xececef, 1.0) },
             content: if dark { c(0x1c1c1e, 1.0) } else { c(0xffffff, 1.0) },
             control: if dark { c(0xffffff, 0.08) } else { c(0x000000, 0.05) },
+            card: if dark { c(0x2a2d33, 1.0) } else { c(0xf1f3f6, 1.0) },
             hairline: if dark { c(0xffffff, 0.09) } else { c(0x000000, 0.1) },
             highlight: c(0xffffff, 0.0),
             text: if dark { c(0xf5f5f7, 1.0) } else { c(0x1d1d1f, 1.0) },
@@ -116,6 +119,7 @@ impl Style {
                 chrome: if dark { c(0xffffff, 0.07) } else { c(0xffffff, 0.5) },
                 content: if dark { c(0x1a1a1e, 0.78) } else { c(0xffffff, 0.82) },
                 control: if dark { c(0xffffff, 0.09) } else { c(0xffffff, 0.75) },
+                card: if dark { c(0xffffff, 0.075) } else { c(0xffffff, 0.78) },
                 hairline: if dark { c(0xffffff, 0.12) } else { c(0xffffff, 0.7) },
                 highlight: if dark { c(0xffffff, 0.16) } else { c(0xffffff, 0.95) },
                 selection: if dark { c(0x0a84ff, 0.85) } else { c(0x007aff, 0.88) },

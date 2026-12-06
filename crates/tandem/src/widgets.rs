@@ -22,7 +22,6 @@ pub enum Icon {
     Settings,
     Bolt,
     Ping,
-    Close,
     Refresh,
     Radar,
     Offline,
@@ -30,6 +29,8 @@ pub enum Icon {
     Info,
     Power,
     Person,
+    ChevronDown,
+    ChevronUp,
 }
 
 impl Icon {
@@ -49,7 +50,6 @@ impl Icon {
             Icon::Settings => "icons/settings.svg",
             Icon::Bolt => "icons/zap.svg",
             Icon::Ping => "icons/radio.svg",
-            Icon::Close => "icons/x.svg",
             Icon::Refresh => "icons/refresh-cw.svg",
             Icon::Radar => "icons/radar.svg",
             Icon::Offline => "icons/wifi-off.svg",
@@ -57,6 +57,8 @@ impl Icon {
             Icon::Info => "icons/info.svg",
             Icon::Power => "icons/power.svg",
             Icon::Person => "icons/user.svg",
+            Icon::ChevronDown => "icons/chevron-down.svg",
+            Icon::ChevronUp => "icons/chevron-up.svg",
         }
     }
 

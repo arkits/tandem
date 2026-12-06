@@ -150,16 +150,21 @@ impl FakePhone {
     }
 
     pub fn post_notification(&self, core: &Core, device_id: &str, id: &str, title: &str, text: &str) {
-        let p = Packet::new(
-            "kdeconnect.notification",
-            json!({
-                "id": id, "appName": "Messages", "title": title, "text": text,
-                "ticker": format!("{title}: {text}"), "isClearable": true,
-                "time": now_ms().to_string(), "silent": false,
-                "requestReplyId": format!("reply-{id}"),
-                "actions": ["Mark as read"],
-            }),
-        );
+        self.post_app_notification(core, device_id, id, "Messages", title, text, true);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn post_app_notification(&self, core: &Core, device_id: &str, id: &str, app: &str, title: &str, text: &str, replyable: bool) {
+        let mut body = json!({
+            "id": id, "appName": app, "title": title, "text": text,
+            "ticker": format!("{title}: {text}"), "isClearable": true,
+            "time": now_ms().to_string(), "silent": false,
+            "actions": if replyable { vec!["Mark as read"] } else { vec![] },
+        });
+        if replyable {
+            body["requestReplyId"] = json!(format!("reply-{id}"));
+        }
+        let p = Packet::new("kdeconnect.notification", body);
         // A tiny PNG as the icon payload.
         let icon = TINY_PNG.to_vec();
         if let Err(e) = core.send_with_payload(device_id, p, icon) {
@@ -259,8 +264,11 @@ impl FakePhone {
             }
             "kdeconnect.notification.request" => {
                 if p.bool("request") == Some(true) {
+                    self.post_notification(core, dev, "n0", "Maya Patel", "Are you close?");
                     self.post_notification(core, dev, "n1", "Maya Patel", "Running 10 min late, sorry!");
-                    self.post_notification(core, dev, "n2", "Calendar", "Standup in 15 minutes");
+                    self.post_notification(core, dev, "n3", "Leo Martins", "Lunch Friday?");
+                    self.post_app_notification(core, dev, "n2", "Calendar", "Standup", "Starts in 15 minutes · Room 4", false);
+                    self.post_app_notification(core, dev, "n4", "Photos", "New photos added", "Weekend getaway", false);
                 }
                 true
             }

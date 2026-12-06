@@ -12,6 +12,8 @@ It is written in Rust. The UI uses [GPUI](https://www.gpui.rs/) via [gpui-kit](h
 |---|---|
 | ![Menu bar](docs/screenshots/menu-bar.png) | ![Settings](docs/screenshots/settings.png) |
 
+![Notifications](docs/screenshots/notifications.png)
+
 
 ## Layout
 

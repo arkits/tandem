@@ -181,6 +181,7 @@ pub struct TandemApp {
     reply: Entity<InputState>,
     query: String,
     replying_to: Option<String>,
+    expanded_notifications: HashSet<String>,
     pair_prompt: Option<(String, String)>,
     toast: Option<(SharedString, Instant)>,
     pub focus: FocusHandle,
@@ -279,6 +280,7 @@ impl TandemApp {
             reply,
             query: String::new(),
             replying_to: None,
+            expanded_notifications: HashSet::new(),
             pair_prompt,
             toast: None,
             focus: cx.focus_handle(),
@@ -641,6 +643,18 @@ pub fn short_time(ms: i64) -> String {
         2..=6 => t.format("%A").to_string(),
         _ if t.year() == now.year() => t.format("%b %-d").to_string(),
         _ => t.format("%-m/%-d/%y").to_string(),
+    }
+}
+
+/// Android-style relative time: "now", "5m", "3h", "2d", then a date.
+pub fn rel_time(ms: i64) -> String {
+    let secs = (chrono::Utc::now().timestamp_millis() - ms).max(0) / 1000;
+    match secs {
+        0..=59 => "now".into(),
+        60..=3599 => format!("{}m", secs / 60),
+        3600..=86_399 => format!("{}h", secs / 3600),
+        86_400..=604_799 => format!("{}d", secs / 86_400),
+        _ => short_time(ms),
     }
 }
 
@@ -1217,101 +1231,54 @@ impl TandemApp {
     }
 
     fn render_notifications(&mut self, s: &Style, cx: &mut Context<Self>) -> AnyElement {
-        let mut cards: Vec<AnyElement> = Vec::new();
-        let notifications = self.notifications.clone();
-        for n in &notifications {
-            let id = n.id.clone();
-            let ic = match n.icon.as_ref().and_then(|b| crate::images::image(b, cx)) {
-                Some(i) => img(i).size(px(32.)).rounded(px(8.)).into_any_element(),
-                None => div()
-                    .size(px(32.))
-                    .rounded(px(8.))
-                    .bg(s.control)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(icon(Icon::Bell, px(17.), s.text_muted))
-                    .into_any_element(),
+        // Group like Android: conversations (replyable) by sender, everything else per notification.
+        let mut convo_groups: Vec<(String, Vec<PhoneNotification>)> = Vec::new();
+        let mut other_groups: Vec<(String, Vec<PhoneNotification>)> = Vec::new();
+        for n in &self.notifications {
+            let (groups, key) = if n.reply_id.is_some() {
+                (&mut convo_groups, format!("c\u{1}{}\u{1}{}", n.app_name, n.title))
+            } else {
+                (&mut other_groups, format!("n\u{1}{}", n.id))
             };
-            let replying = self.replying_to.as_deref() == Some(&n.id);
-            let mut buttons: Vec<AnyElement> = Vec::new();
-            if n.reply_id.is_some() {
-                let id = id.clone();
-                buttons.push(
-                    pill(SharedString::from(format!("r-{id}")), "Reply", s, true)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.replying_to = Some(id.clone());
-                            this.reply.update(cx, |s, cx| s.focus(window, cx));
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                );
+            match groups.iter_mut().find(|(k, _)| *k == key) {
+                Some((_, v)) => v.push(n.clone()),
+                None => groups.push((key, vec![n.clone()])),
             }
-            for (i, a) in n.actions.iter().enumerate() {
-                let (id, a2) = (id.clone(), a.clone());
-                buttons.push(
-                    pill(SharedString::from(format!("a{i}-{id}")), a.clone(), s, false)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(d) = this.device.clone() {
-                                this.core.notification_action(&d, &id, &a2);
-                            }
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                );
-            }
-            let dismiss = n.dismissable.then(|| {
-                let id = id.clone();
-                icon_button(SharedString::from(format!("d-{id}")), Icon::Close, s).on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(d) = this.device.clone() {
-                        this.core.dismiss_notification(&d, &id);
-                    }
-                    cx.notify();
-                }))
-            });
-            cards.push(
-                s.panel(s.content)
-                    .relative()
-                    .p(px(14.))
-                    .flex()
-                    .gap(px(12.))
-                    .when(!s.is_glass(), |d| d.border_1().border_color(s.hairline).rounded(px(10.)))
-                    .child(ic)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(3.))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.))
-                                    .child(div().flex_1().text_size(px(11.5)).text_color(s.text_muted).font_weight(FontWeight::MEDIUM).child(n.app_name.to_uppercase()))
-                                    .child(div().text_size(px(11.)).text_color(s.text_faint).child(short_time(n.time)))
-                                    .children(dismiss),
-                            )
-                            .when(!n.title.is_empty(), |d| d.child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child(n.title.clone())))
-                            .when(!n.text.is_empty(), |d| d.child(div().text_size(px(13.)).text_color(s.text_muted).line_clamp(4).child(n.text.clone())))
-                            .when(!buttons.is_empty(), |d| d.child(div().pt(px(6.)).flex().flex_wrap().gap(px(6.)).children(buttons)))
-                            .when(replying, |d| {
-                                d.child(
-                                    div()
-                                        .pt(px(6.))
-                                        .flex()
-                                        .gap(px(6.))
-                                        .items_center()
-                                        .child(s.field().flex_1().h(px(30.)).px(px(12.)).flex().items_center().child(div().flex_1().child(Input::new(&self.reply).appearance(false))))
-                                        .child(pill("send-reply", "Send", s, true).on_click(cx.listener(|this, _, window, cx| this.send_reply(window, cx)))),
-                                )
-                            }),
-                    )
-                    .into_any_element(),
-            );
         }
-        let empty = cards.is_empty();
+        for groups in [&mut convo_groups, &mut other_groups] {
+            for (_, v) in groups.iter_mut() {
+                v.sort_by_key(|n| std::cmp::Reverse(n.time));
+            }
+            groups.sort_by_key(|(_, v)| std::cmp::Reverse(v[0].time));
+        }
+        let photos: std::collections::HashMap<String, Arc<Vec<u8>>> = self
+            .device
+            .as_ref()
+            .map(|d| self.core.contacts(d))
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|c| Some((c.name.to_lowercase(), c.photo?)))
+            .collect();
+
+        let mut sections: Vec<AnyElement> = Vec::new();
+        for groups in [convo_groups, other_groups] {
+            if groups.is_empty() {
+                continue;
+            }
+            let n_groups = groups.len();
+            let cards: Vec<AnyElement> = groups
+                .into_iter()
+                .enumerate()
+                .map(|(i, (key, items))| {
+                    let photo = photos.get(&items[0].title.to_lowercase()).cloned();
+                    self.render_notification_card(key, items, photo, i == 0, i + 1 == n_groups, s, cx)
+                })
+                .collect();
+            sections.push(div().flex().flex_col().gap(px(2.)).children(cards).into_any_element());
+        }
+
+        let empty = sections.is_empty();
+        let dismissable = self.notifications.iter().any(|n| n.dismissable);
         div()
             .size_full()
             .flex()
@@ -1349,8 +1316,304 @@ impl TandemApp {
                     ))
                     .into_any_element()
             } else {
-                div().id("notif-scroll").flex_1().overflow_y_scroll().p(px(16.)).flex().flex_col().gap(px(10.)).children(cards).into_any_element()
+                div()
+                    .id("notif-scroll")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .child(
+                        div()
+                            .max_w(px(680.))
+                            .w_full()
+                            .mx_auto()
+                            .px(px(18.))
+                            .pt(px(8.))
+                            .pb(px(20.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(14.))
+                            .children(sections)
+                            .when(dismissable, |d| {
+                                d.child(
+                                    div().flex().justify_end().child(pill("clear-all", "Clear all", s, false).on_click(cx.listener(|this, _, _, cx| {
+                                        if let Some(d) = this.device.clone() {
+                                            let ids: Vec<String> = this.notifications.iter().filter(|n| n.dismissable).map(|n| n.id.clone()).collect();
+                                            for id in ids {
+                                                this.core.dismiss_notification(&d, &id);
+                                            }
+                                        }
+                                        cx.notify();
+                                    }))),
+                                )
+                            }),
+                    )
+                    .into_any_element()
             })
+            .into_any_element()
+    }
+
+    /// One Android-style card: avatar with app badge, "Title · 2m", text, expand chevron.
+    #[allow(clippy::too_many_arguments)]
+    fn render_notification_card(
+        &mut self,
+        key: String,
+        items: Vec<PhoneNotification>,
+        photo: Option<Arc<Vec<u8>>>,
+        first: bool,
+        last: bool,
+        s: &Style,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let n = items[0].clone();
+        let expanded = self.expanded_notifications.contains(&key);
+        let conversation = n.reply_id.is_some();
+        let big = px(44.);
+        let icon_img = n.icon.as_ref().and_then(|b| crate::images::image(b, cx));
+
+        // Avatar: contact photo (or the notification's large icon) with the app as a badge.
+        let avatar_el: AnyElement = if conversation {
+            // The sender, like Android conversation notifications; the app is the badge.
+            let base = avatar(&n.title, photo.as_ref(), big, s, cx);
+            let badge: AnyElement = match &icon_img {
+                Some(i) => img(i.clone()).size(px(20.)).object_fit(ObjectFit::Cover).into_any_element(),
+                None => icon(Icon::Messages, px(11.), s.accent_text).into_any_element(),
+            };
+            div()
+                .relative()
+                .size(big)
+                .flex_none()
+                .child(base)
+                .child(
+                    div()
+                        .absolute()
+                        .right(px(-3.))
+                        .bottom(px(-3.))
+                        .size(px(20.))
+                        .rounded_full()
+                        .bg(s.accent)
+                        .border_2()
+                        .border_color(s.card)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .overflow_hidden()
+                        .child(badge),
+                )
+                .into_any_element()
+        } else {
+            match &icon_img {
+                Some(i) => div()
+                    .size(big)
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(img(i.clone()).size(px(30.)).rounded(px(8.)))
+                    .into_any_element(),
+                None => div()
+                    .size(big)
+                    .flex_none()
+                    .rounded_full()
+                    .bg(s.accent)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon(Icon::Bell, px(20.), s.accent_text))
+                    .into_any_element(),
+            }
+        };
+
+        let header = div()
+            .flex()
+            .items_baseline()
+            .gap(px(6.))
+            .min_w_0()
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(14.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(if n.title.is_empty() { n.app_name.clone() } else { n.title.clone() }),
+            )
+            .child(div().flex_none().text_size(px(12.)).text_color(s.text_muted).child(format!("· {}", rel_time(n.time))))
+            .when(!conversation && !n.title.is_empty(), |d| {
+                d.child(div().flex_none().text_size(px(12.)).text_color(s.text_faint).child(format!("· {}", n.app_name)))
+            });
+
+        let body: AnyElement = if expanded && items.len() > 1 {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .children(items.iter().rev().map(|m| {
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .child(div().flex_1().text_size(px(13.5)).text_color(s.text_muted).child(m.text.clone()))
+                        .child(div().flex_none().text_size(px(11.)).text_color(s.text_faint).child(rel_time(m.time)))
+                }))
+                .into_any_element()
+        } else {
+            div()
+                .text_size(px(13.5))
+                .text_color(s.text_muted)
+                .when(!expanded, |d| d.line_clamp(1))
+                .child(n.text.clone())
+                .into_any_element()
+        };
+
+        let toggle_key = key.clone();
+        let chevron: AnyElement = {
+            let k = toggle_key.clone();
+            let h = s.hover;
+            let inner: AnyElement = if items.len() > 1 {
+                div()
+                    .h(px(26.))
+                    .px(px(9.))
+                    .rounded_full()
+                    .bg(s.accent.opacity(0.22))
+                    .flex()
+                    .items_center()
+                    .gap(px(3.))
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(s.text)
+                    .child(items.len().to_string())
+                    .child(icon(if expanded { Icon::ChevronUp } else { Icon::ChevronDown }, px(14.), s.text))
+                    .into_any_element()
+            } else {
+                div()
+                    .size(px(28.))
+                    .rounded_full()
+                    .bg(s.control)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon(if expanded { Icon::ChevronUp } else { Icon::ChevronDown }, px(15.), s.text))
+                    .into_any_element()
+            };
+            div()
+                .id(SharedString::from(format!("chev-{k}")))
+                .flex_none()
+                .cursor_pointer()
+                .rounded_full()
+                .hover(move |d| d.bg(h))
+                .child(inner)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.expanded_notifications.remove(&k) {
+                        this.expanded_notifications.insert(k.clone());
+                    }
+                    cx.notify();
+                }))
+                .into_any_element()
+        };
+
+        // Expanded: actions row like Android (Reply, app actions, Dismiss).
+        let actions: Option<AnyElement> = expanded.then(|| {
+            let mut buttons: Vec<AnyElement> = Vec::new();
+            if conversation {
+                let id = n.id.clone();
+                buttons.push(
+                    pill(SharedString::from(format!("r-{key}")), "Reply", s, true)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.replying_to = Some(id.clone());
+                            this.reply.update(cx, |s, cx| s.focus(window, cx));
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                );
+            }
+            for (i, a) in n.actions.iter().enumerate() {
+                let (id, a2) = (n.id.clone(), a.clone());
+                buttons.push(
+                    pill(SharedString::from(format!("a{i}-{key}")), a.clone(), s, false)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(d) = this.device.clone() {
+                                this.core.notification_action(&d, &id, &a2);
+                            }
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                );
+            }
+            if items.iter().any(|m| m.dismissable) {
+                let ids: Vec<String> = items.iter().filter(|m| m.dismissable).map(|m| m.id.clone()).collect();
+                buttons.push(
+                    pill(SharedString::from(format!("d-{key}")), "Dismiss", s, false)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(d) = this.device.clone() {
+                                for id in &ids {
+                                    this.core.dismiss_notification(&d, id);
+                                }
+                            }
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                );
+            }
+            let replying = self.replying_to.as_deref() == Some(n.id.as_str());
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .pt(px(8.))
+                .child(div().flex().flex_wrap().gap(px(6.)).children(buttons))
+                .when(replying, |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .gap(px(6.))
+                            .items_center()
+                            .child(
+                                s.field()
+                                    .flex_1()
+                                    .h(px(32.))
+                                    .px(px(12.))
+                                    .flex()
+                                    .items_center()
+                                    .child(div().flex_1().child(Input::new(&self.reply).appearance(false))),
+                            )
+                            .child(pill("send-reply", "Send", s, true).on_click(cx.listener(|this, _, window, cx| this.send_reply(window, cx)))),
+                    )
+                })
+                .into_any_element()
+        });
+
+        let (big_r, small_r) = (px(26.), px(6.));
+        let k2 = toggle_key;
+        div()
+            .id(SharedString::from(format!("card-{key}")))
+            .bg(s.card)
+            .rounded_tl(if first { big_r } else { small_r })
+            .rounded_tr(if first { big_r } else { small_r })
+            .rounded_bl(if last { big_r } else { small_r })
+            .rounded_br(if last { big_r } else { small_r })
+            .px(px(16.))
+            .py(px(14.))
+            .flex()
+            .gap(px(14.))
+            .items_start()
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !this.expanded_notifications.contains(&k2) {
+                    this.expanded_notifications.insert(k2.clone());
+                    cx.notify();
+                }
+            }))
+            .child(avatar_el)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .pt(px(2.))
+                    .child(header)
+                    .child(body)
+                    .children(actions),
+            )
+            .child(div().pt(px(8.)).child(chevron))
             .into_any_element()
     }
 
