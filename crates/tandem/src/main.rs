@@ -2,6 +2,7 @@
 
 mod app;
 mod assets;
+mod google_signin;
 mod hub;
 mod images;
 mod platform;

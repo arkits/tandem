@@ -85,6 +85,12 @@ func (f *fake) run(c Command) {
 		emit("qr", map[string]any{"url": "https://support.google.com/messages/?p=web_computer#?c=tandem-fake-pairing"})
 		time.Sleep(4 * time.Second)
 		f.connected()
+	case "login_google":
+		status("pairing", "")
+		time.Sleep(2 * time.Second)
+		emit("emoji", map[string]any{"emoji": "🦊"})
+		time.Sleep(5 * time.Second)
+		f.connected()
 	case "conversations":
 		f.connected()
 	case "messages":

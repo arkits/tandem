@@ -444,27 +444,41 @@ impl SettingsView {
         let core = cx.global::<CoreHandle>().0.clone();
         let gm = core.gm_status();
         let text = |t: &str| div().text_size(px(12.)).text_color(s.text_muted).child(t.to_string());
+        let signing_in = crate::google_signin::is_open();
         let (label, detail): (&str, String) = match gm.state {
             GmState::Unavailable => ("Not installed", "The tandem-gm helper wasn't found next to Tandem. Build the app with scripts/bundle-macos.sh.".into()),
+            GmState::LoggedOut if signing_in => ("Signing in…", "Finish signing in to Google in the window that opened.".into()),
             GmState::LoggedOut => ("Not linked", "Link Google Messages to see RCS chats.".into()),
-            GmState::Pairing => ("Waiting for your phone", "Scan the code below.".into()),
+            GmState::Pairing if gm.emoji.is_some() => ("Confirm on your phone", "Tap the matching emoji in Google Messages.".into()),
+            GmState::Pairing if gm.qr.is_some() => ("Waiting for your phone", "Scan the code below.".into()),
+            GmState::Pairing => ("Contacting your phone…", "Open Google Messages on your phone.".into()),
             GmState::Connecting => ("Connecting…", String::new()),
             GmState::Connected => ("Linked", "SMS, MMS and RCS come from Google Messages.".into()),
             GmState::Reconnecting => ("Reconnecting…", String::new()),
             GmState::PhoneOffline => ("Phone not responding", "Linked, but your phone isn't answering. Check that it's online.".into()),
             GmState::Error => ("Problem", String::new()),
         };
-        let detail = if gm.detail.is_empty() { detail } else { gm.detail.clone() };
+        let detail = if gm.detail.is_empty() || signing_in { detail } else { gm.detail.clone() };
         let device = core.devices().into_iter().find(|d| d.pair_state == PairState::Paired && d.device_type == "phone").map(|d| d.id);
         let action: AnyElement = match gm.state {
             GmState::Unavailable => div().into_any_element(),
-            GmState::LoggedOut => crate::app::pill("gm-link", "Link…", s, true)
-                .on_click({
+            GmState::LoggedOut if signing_in => crate::app::pill("gm-signin-cancel", "Cancel", s, false)
+                .on_click(|_, _, _| crate::google_signin::close())
+                .into_any_element(),
+            GmState::LoggedOut => div()
+                .flex()
+                .gap(px(8.))
+                .child(crate::app::pill("gm-qr", "Use QR Code", s, false).on_click({
                     let core = core.clone();
+                    let device = device.clone();
                     move |_, _, _| {
                         core.gm_link(device.as_deref());
                     }
-                })
+                }))
+                .child(crate::app::pill("gm-google", "Sign In with Google…", s, true).on_click({
+                    let core = core.clone();
+                    move |_, _, cx| sign_in_with_google(core.clone(), device.clone(), cx)
+                }))
                 .into_any_element(),
             GmState::Pairing => crate::app::pill("gm-cancel", "Cancel", s, false)
                 .on_click({
@@ -485,6 +499,38 @@ impl SettingsView {
         };
         let mut out = vec![Self::group("GOOGLE MESSAGES", vec![Self::row(label, (!detail.is_empty()).then_some(detail.as_str()), action, s).into_any_element()], s)
             .into_any_element()];
+        if let (GmState::Pairing, Some(emoji)) = (gm.state, gm.emoji.as_deref()) {
+            out.push(
+                div()
+                    .flex()
+                    .gap(px(18.))
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_none()
+                            .size(px(96.))
+                            .rounded(px(20.))
+                            .bg(s.card)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(56.))
+                            .child(emoji.to_string()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.))
+                            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("On your phone"))
+                            .child(text("Google Messages shows a few emoji. Tap the one shown here to finish linking."))
+                            .child(text("If nothing appears, open Google Messages and check the phone is online.")),
+                    )
+                    .into_any_element(),
+            );
+        }
         if let (GmState::Pairing, Some(url)) = (gm.state, gm.qr.as_deref()) {
             out.push(
                 div()
@@ -526,6 +572,26 @@ impl SettingsView {
         );
         out
     }
+}
+
+/// Open the Google sign-in window and pair once it has the cookies.
+fn sign_in_with_google(core: Core, device: Option<String>, cx: &mut App) {
+    if !crate::google_signin::open() {
+        return;
+    }
+    cx.spawn(async move |cx| loop {
+        cx.background_executor().timer(Duration::from_millis(500)).await;
+        let result = cx.update(|_| crate::google_signin::poll());
+        match result {
+            crate::google_signin::Poll::Pending => {}
+            crate::google_signin::Poll::Done(cookies) => {
+                core.gm_link_google(device.as_deref(), cookies);
+                break;
+            }
+            crate::google_signin::Poll::Closed => break,
+        }
+    })
+    .detach();
 }
 
 /// A QR code drawn as runs of dark modules, on white so phones can read it in dark mode.

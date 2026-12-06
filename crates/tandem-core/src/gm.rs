@@ -131,7 +131,7 @@ impl Default for Gm {
     fn default() -> Self {
         Gm {
             tx: None,
-            status: GmStatus { state: GmState::Unavailable, detail: String::new(), qr: None },
+            status: GmStatus { state: GmState::Unavailable, detail: String::new(), qr: None, emoji: None },
             convs: HashMap::new(),
             store: MessageStore::default(),
             cursors: HashMap::new(),
@@ -288,7 +288,7 @@ impl Core {
             let _ = child.wait().await;
             let mut gm = core.inner.gm.lock();
             gm.tx = None;
-            gm.status = GmStatus { state: GmState::Unavailable, detail: "The Google Messages helper stopped.".into(), qr: None };
+            gm.status = GmStatus { state: GmState::Unavailable, detail: "The Google Messages helper stopped.".into(), qr: None, emoji: None };
             let s = gm.status.clone();
             drop(gm);
             core.emit(Event::GmChanged(s));
@@ -351,6 +351,17 @@ impl Core {
         self.gm_send(json!({ "cmd": "login" }))
     }
 
+    /// Pair through a Google account instead of a QR code, using cookies from
+    /// a messages.google.com sign-in. The phone then asks to confirm an emoji,
+    /// which arrives as `Event::GmChanged` with `emoji` set.
+    pub fn gm_link_google(&self, device_id: Option<&str>, cookies: HashMap<String, String>) -> bool {
+        if let Some(d) = device_id {
+            self.inner.gm.lock().bound = Some(d.to_string());
+            self.gm_persist();
+        }
+        self.gm_send(json!({ "cmd": "login_google", "cookies": cookies }))
+    }
+
     pub fn gm_cancel_link(&self) -> bool {
         self.gm_send(json!({ "cmd": "cancel_login" }))
     }
@@ -397,8 +408,12 @@ impl Core {
                     if state == GmState::LoggedOut {
                         gm.connected_at = None;
                     }
-                    let qr = if state == GmState::Pairing { gm.status.qr.clone() } else { None };
-                    gm.status = GmStatus { state, detail, qr };
+                    let (qr, emoji) = if state == GmState::Pairing {
+                        (gm.status.qr.clone(), gm.status.emoji.clone())
+                    } else {
+                        (None, None)
+                    };
+                    gm.status = GmStatus { state, detail, qr, emoji };
                     (was, gm.status.clone(), fresh)
                 };
                 if state == GmState::LoggedOut && was_linked {
@@ -415,6 +430,17 @@ impl Core {
                     let mut gm = self.inner.gm.lock();
                     gm.status.state = GmState::Pairing;
                     gm.status.qr = url;
+                    gm.status.clone()
+                };
+                self.emit(Event::GmChanged(status));
+            }
+            "emoji" => {
+                let emoji = v.get("emoji").and_then(Value::as_str).map(String::from);
+                let status = {
+                    let mut gm = self.inner.gm.lock();
+                    gm.status.state = GmState::Pairing;
+                    gm.status.qr = None;
+                    gm.status.emoji = emoji;
                     gm.status.clone()
                 };
                 self.emit(Event::GmChanged(status));

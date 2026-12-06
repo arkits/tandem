@@ -7,6 +7,8 @@
 // Commands (stdin), each {"cmd": ..., "req": optional id}:
 //
 //	login                                start QR pairing
+//	login_google {cookies}               pair through the Google account the
+//	                                     cookies belong to (emoji confirmation)
 //	conversations {count}                list inbox conversations
 //	messages {conv, count, cursor?}      page a conversation, newest first
 //	send {conv, text}                    send into an existing conversation
@@ -14,7 +16,7 @@
 //	mark_read {conv, msg}
 //	logout                               unpair and forget the session
 //
-// Events (stdout), each {"ev": ...}: status, qr, conversation,
+// Events (stdout), each {"ev": ...}: status, qr, emoji, conversation,
 // conversations_done, message, messages, sent, error.
 package main
 
@@ -105,14 +107,15 @@ type Cursor struct {
 }
 
 type Command struct {
-	Cmd     string   `json:"cmd"`
-	Req     string   `json:"req"`
-	Count   int64    `json:"count"`
-	Conv    string   `json:"conv"`
-	Msg     string   `json:"msg"`
-	Text    string   `json:"text"`
-	Numbers []string `json:"numbers"`
-	Cursor  *Cursor  `json:"cursor"`
+	Cmd     string            `json:"cmd"`
+	Req     string            `json:"req"`
+	Count   int64             `json:"count"`
+	Conv    string            `json:"conv"`
+	Msg     string            `json:"msg"`
+	Text    string            `json:"text"`
+	Numbers []string          `json:"numbers"`
+	Cursor  *Cursor           `json:"cursor"`
+	Cookies map[string]string `json:"cookies"`
 }
 
 // ---------------------------------------------------------------- state
@@ -194,6 +197,7 @@ func (b *Bridge) handleEvent(raw any) {
 	switch evt := raw.(type) {
 	case *events.ClientReady:
 		status("connected", "")
+		b.saveSession() // keeps refreshed Google cookies
 		for _, c := range evt.Conversations {
 			b.emitConversation(c)
 		}
@@ -421,6 +425,79 @@ func (b *Bridge) login(req string) {
 	}
 }
 
+// loginGoogle pairs with the phone through the user's Google account. Newer
+// Google Messages builds only offer this: the phone shows three emoji and the
+// user taps the one Tandem displays.
+func (b *Bridge) loginGoogle(req string, cookies map[string]string) {
+	b.mu.Lock()
+	if b.loginCancel != nil {
+		b.loginCancel()
+	}
+	if b.cli != nil {
+		b.cli.Disconnect()
+		b.cli = nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	b.loginCancel = cancel
+	b.mu.Unlock()
+	defer cancel()
+
+	fail := func(msg string) {
+		emit("error", map[string]any{"req": req, "error": msg})
+		status("logged_out", msg)
+	}
+	auth := libgm.NewAuthData()
+	auth.SetCookies(cookies)
+	cli := libgm.NewClient(auth, nil, b.log.With().Str("component", "libgm-gaia").Logger(), exhttp.SensibleClientSettings)
+	cli.SetEventHandler(func(evt any) {})
+	status("pairing", "")
+	if err := cli.FetchConfig(ctx); err != nil {
+		fail("Couldn't reach Google Messages: " + err.Error())
+		return
+	}
+	emoji, sess, err := cli.StartGaiaPairing(ctx, ctx)
+	if err != nil {
+		cli.Disconnect()
+		switch {
+		case errors.Is(err, context.Canceled):
+			return
+		case errors.Is(err, libgm.ErrNoDevicesFound):
+			fail("No phone with Google Messages was found on this Google account. On the phone, open Google Messages → Device pairing and sign in with the same account.")
+		case errors.Is(err, libgm.ErrPairingInitTimeout):
+			fail("Your phone didn't answer. Open Google Messages on it, check it's online, and try again.")
+		case errors.Is(err, events.ErrCallerNoPermission):
+			fail("Google refused the request for this account. Try signing in again.")
+		default:
+			fail("Couldn't start pairing: " + err.Error())
+		}
+		return
+	}
+	emit("emoji", map[string]any{"emoji": emoji})
+	if _, err := cli.FinishGaiaPairing(ctx, sess); err != nil {
+		cli.Disconnect()
+		switch {
+		case errors.Is(err, context.Canceled):
+			_ = cli.CancelGaiaPairing(context.Background(), sess)
+		case errors.Is(err, libgm.ErrIncorrectEmoji):
+			fail("The wrong emoji was tapped on the phone. Try again.")
+		case errors.Is(err, libgm.ErrPairingCancelled):
+			fail("Pairing was cancelled on the phone.")
+		case errors.Is(err, libgm.ErrPairingTimeout):
+			fail("Pairing timed out. Try again.")
+		default:
+			fail("Pairing failed: " + err.Error())
+		}
+		return
+	}
+	cli.Disconnect()
+	b.mu.Lock()
+	b.auth = auth
+	b.mu.Unlock()
+	b.saveSession()
+	time.Sleep(2 * time.Second)
+	b.connect(auth)
+}
+
 func (b *Bridge) conversation(ctx context.Context, cli *libgm.Client, id string) (*gmproto.Conversation, error) {
 	b.mu.Lock()
 	c := b.convs[id]
@@ -469,6 +546,10 @@ func (b *Bridge) sendText(ctx context.Context, cli *libgm.Client, conv *gmproto.
 func (b *Bridge) run(c Command) {
 	if c.Cmd == "login" {
 		b.login(c.Req)
+		return
+	}
+	if c.Cmd == "login_google" {
+		b.loginGoogle(c.Req, c.Cookies)
 		return
 	}
 	if c.Cmd == "cancel_login" {

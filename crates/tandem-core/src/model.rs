@@ -235,6 +235,8 @@ pub struct GmStatus {
     pub detail: String,
     /// Pairing URL to show as a QR code while `Pairing`.
     pub qr: Option<String>,
+    /// Emoji to tap on the phone while pairing through a Google account.
+    pub emoji: Option<String>,
 }
 
 impl GmStatus {

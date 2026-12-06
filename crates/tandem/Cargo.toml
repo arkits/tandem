@@ -23,5 +23,6 @@ tray-icon = "0.28.0"
 block2 = "0.6.2"
 objc2 = "0.6.5"
 objc2-app-kit = "0.3.2"
-objc2-foundation = "0.3.2"
+objc2-foundation = { version = "0.3.2", features = ["NSHTTPCookie", "NSURL", "NSURLRequest", "NSArray", "NSString", "NSGeometry"] }
 objc2-user-notifications = { version = "0.3.2", features = ["block2", "UNUserNotificationCenter", "UNNotification", "UNNotificationResponse", "UNNotificationRequest", "UNNotificationContent", "UNNotificationCategory", "UNNotificationAction", "UNNotificationSound", "UNNotificationTrigger"] }
+objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKHTTPCookieStore", "WKNavigation", "objc2-core-foundation"] }
