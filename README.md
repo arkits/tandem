@@ -4,7 +4,7 @@ A polished, KDE Connect–compatible client for your phone and desktop, built fo
 
 It is written in Rust. The UI uses [GPUI](https://www.gpui.rs/) via [gpui-kit](https://github.com/longbridge/gpui-kit) / [gpui-component](https://github.com/longbridge/gpui-component). Tandem works with the stock **KDE Connect** and **Zorin Connect** Android apps over protocol v8, with no changes on the phone.
 
-> **Status:** proof of concept. Messages, notifications, pairing, battery and signal work against a real Android phone. See [docs/PLAN.md](docs/PLAN.md).
+> **Status:** proof of concept. Messages, notifications, pairing, battery and signal work against a real Android phone. Clipboard, file and link sharing, calls, find my phone/Mac, media and volume control, remote input, run command, phone file browsing and full-size MMS attachments are implemented and covered by loopback tests. See [docs/PLAN.md](docs/PLAN.md).
 
 ![Tandem](docs/screenshots/liquid-glass.png)
 
@@ -48,11 +48,27 @@ Run it as an app bundle (`scripts/run-macos.sh`, or `scripts/bundle-macos.sh rel
 
 ### RCS (optional)
 
-KDE Connect can't see RCS chats: the Android app only reads the phone's SMS/MMS database. Tandem can also pair with Google Messages the way messages.google.com does. In Settings → RCS, choose **Sign In with Google…** (newer Google Messages builds pair through your Google account: sign in in the browser window Tandem opens, then tap the matching emoji on the phone) or **Use QR Code** (scan it in Google Messages → Device pairing). Sign-in uses Chrome (or Chromium, Brave, Edge, Vivaldi) when installed, so passkeys work: Tandem starts it with a temporary profile and a local DevTools port, reads the Google cookies once you reach Google Messages, then quits it and deletes the profile. Without a Chromium browser it falls back to a WebKit window (no passkeys). Only the cookies libgm needs are passed to the helper and kept in its session file. Once linked, conversations, history and sending for that phone go through Google Messages, so SMS, MMS and RCS appear together. Contacts, notifications and battery still come over KDE Connect.
+KDE Connect can't see RCS chats: the Android app only reads the phone's SMS/MMS database. Tandem can also pair with Google Messages the way messages.google.com does. In Settings → RCS, choose **Sign In with Google…** (newer Google Messages builds pair through your Google account: sign in in the browser window Tandem opens, then tap the matching emoji on the phone) or **Use QR Code** (scan it in Google Messages → Device pairing). Sign-in happens in your own Chrome (or Arc, Brave, Edge, Vivaldi, Chromium), where you're usually already signed in and passkeys work. Once Google Messages opens there, Tandem reads the Google cookies from that browser's cookie store, decrypting them with its "Safe Storage" keychain password (macOS asks you to allow this). Without a Chromium browser it falls back to a WebKit window (no passkeys). Only the cookies libgm needs are passed to the helper and kept in its session file. Once linked, conversations, history and sending for that phone go through Google Messages, so SMS, MMS and RCS appear together. Contacts, notifications and battery still come over KDE Connect.
 
 This runs `tandem-gm` (`sidecar/tandem-gm`), a small Go helper built on libgm from [mautrix-gmessages](https://github.com/mautrix/gmessages). It talks JSON lines over stdio to Tandem. Because it links libgm it is AGPL-3.0-or-later, and it ships as a separate program. `scripts/bundle-macos.sh` builds it when Go is installed. The protocol is unofficial, relays through Google's servers, and needs the phone online. `TANDEM_GM_FAKE=1` (plus `TANDEM_GM_FAKE_PAIRED=1`) serves sample RCS chats without contacting Google.
 
-Keyboard shortcuts: ⌘1 Messages, ⌘2 Notifications, ⌘N new message, ⌘, Settings, ⌘⇧L switch style.
+### Phone features
+
+The **Phone** section (⌘3) and the menu bar extra cover the rest of KDE Connect:
+
+- **Files**: drop files on the Phone section (or use Send Files…) to send them; files, links and text shared from the phone are saved to Downloads, opened, or copied to the clipboard.
+- **Clipboard** sync in both directions (Android only shares its clipboard when you send it from KDE Connect's notification or tile).
+- **Calls**: banners for incoming and missed calls, and a button to mute the ringer.
+- **Media**: control what is playing on the phone. The phone can also control Music or Spotify and the volume on this Mac.
+- **Remote input**: use the phone as a touchpad and keyboard. macOS asks for Accessibility access the first time.
+- **Run command**: commands you add in Settings → Features can be run from the phone.
+- **Browse Phone** mounts the phone's storage with sshfs (macFUSE) when installed, otherwise opens it in an SFTP app such as Cyberduck.
+- **Find my Mac**: the phone can make this Mac ring.
+- **MMS**: click a picture to fetch the full-size file; the paperclip in the composer attaches images.
+
+Each piece can be switched off in Settings → Features. The CLI can drive them too: `send-file`, `share-url`, `clipboard`, `media`, `browse`.
+
+Keyboard shortcuts: ⌘1 Messages, ⌘2 Notifications, ⌘3 Phone, ⌘N new message, ⌘, Settings, ⌘⇧L switch style.
 
 History and contacts are cached in SQLite (`~/Library/Application Support/dev.Tandem.Tandem/tandem.db`), so launches are instant and contacts sync incrementally.
 

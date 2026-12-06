@@ -211,10 +211,14 @@ Done since:
 - Settings window: name, Dock and menu bar, style and appearance, banners, devices (pair, unpair, forget stale identities), about.
 - Lucide icons, drawn battery and signal glyphs, a virtualized conversation list, lazy list recomputation, and optimized dependencies in dev builds.
 
+Done since (plugins):
+- Clipboard (both ways, with `clipboard.connect` timestamps), share (files streamed both ways with progress, links, text; safe file names, no overwrites), telephony (ringing/talking/missed, mute ringer), find my Mac, MPRIS both ways (control the phone's players with album art; the phone controls Music/Spotify), system volume, remote input (pointer, scroll, clicks, text and special keys via CGEvent), run command (`commands.json`, KDE format), SFTP browsing (sshfs or an SFTP app), the Mac's battery, full-size MMS attachments, sending MMS with attachments.
+- Host integration goes through the `Desktop` trait (`tandem-core/src/desktop.rs`); the macOS implementation is `crates/tandem/src/desktop.rs`. Loopback tests cover every plugin (`tests/plugins.rs`).
+- Not done: presenter, lock, sending Mac notifications to the phone, pausing media during calls, Bluetooth.
+
 Next:
 1. FTS5 search over the cache (search is in-memory today).
 2. Native notifications through UNUserNotificationCenter with inline reply. This needs an app bundle; the POC uses `osascript`.
 3. App bundle (cargo-bundle) with an icon, plus the private key in the Keychain.
-4. MMS full-size attachments (`sms.request_attachment`) and sending images.
-5. Telephony (incoming call banner, mute).
-6. Bundle and sign (cargo-bundle), plus a Keychain-stored private key.
+4. Bundle and sign (cargo-bundle), plus a Keychain-stored private key.
+5. Try the new plugins against a real phone (remote input scroll direction, Android's album art and SFTP replies).

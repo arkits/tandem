@@ -27,6 +27,9 @@ impl Global for TrayState {}
 const ID_OPEN: &str = "open";
 const ID_PING: &str = "ping";
 const ID_FIND: &str = "find";
+const ID_SEND_FILES: &str = "send-files";
+const ID_SEND_CLIPBOARD: &str = "send-clipboard";
+const ID_BROWSE: &str = "browse";
 const ID_SETTINGS: &str = "settings";
 const ID_QUIT: &str = "quit";
 
@@ -52,6 +55,9 @@ fn build_menu() -> (TrayMenu, TrayMenuItem) {
         &TrayMenuItem::with_id(ID_OPEN, "Open Tandem", true, None),
         &TrayMenuItem::with_id(ID_PING, "Ping Phone", true, None),
         &TrayMenuItem::with_id(ID_FIND, "Find Phone", true, None),
+        &TrayMenuItem::with_id(ID_SEND_FILES, "Send Files…", true, None),
+        &TrayMenuItem::with_id(ID_SEND_CLIPBOARD, "Send Clipboard", true, None),
+        &TrayMenuItem::with_id(ID_BROWSE, "Browse Phone", true, None),
         &PredefinedMenuItem::separator(),
         &TrayMenuItem::with_id(ID_SETTINGS, "Settings…", true, None),
         &TrayMenuItem::with_id(ID_QUIT, "Quit Tandem", true, None),
@@ -132,6 +138,27 @@ fn handle_menu(id: &str, cx: &mut App) {
         ID_FIND => {
             if let Some(d) = first_device(cx) {
                 core.find_my_phone(&d.id);
+            }
+        }
+        ID_SEND_FILES => {
+            if let Some(d) = first_device(cx) {
+                let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Send".into()) });
+                cx.spawn(async move |_| {
+                    if let Ok(Ok(Some(paths))) = rx.await {
+                        core.send_files(&d.id, paths);
+                    }
+                })
+                .detach();
+            }
+        }
+        ID_SEND_CLIPBOARD => {
+            if let (Some(d), Some(text)) = (first_device(cx), crate::desktop::clipboard_text()) {
+                core.send_clipboard(&d.id, &text);
+            }
+        }
+        ID_BROWSE => {
+            if let Some(d) = first_device(cx) {
+                core.browse_files(&d.id);
             }
         }
         ID_SETTINGS => SettingsView::open(cx),

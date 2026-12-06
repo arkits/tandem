@@ -17,9 +17,12 @@ use tokio_rustls::{TlsAcceptor, TlsConnector};
 
 #[path = "gm.rs"]
 mod gm;
+#[path = "plugins.rs"]
+mod plugins;
 
 use crate::contacts::parse_vcard;
 use crate::db::Db;
+use crate::desktop::{Desktop, NoDesktop};
 use crate::identity::{is_valid_device_id, Identity};
 use crate::model::*;
 use crate::packet::{now_secs, Packet, PROTOCOL_VERSION};
@@ -64,6 +67,10 @@ pub struct Config {
     pub gm_binary: Option<PathBuf>,
     /// Run the helper with sample data instead of contacting Google.
     pub gm_fake: bool,
+    /// The computer's clipboard, volume, input and media (see `desktop.rs`).
+    pub desktop: Option<Arc<dyn Desktop>>,
+    /// Where files from phones are saved. Defaults to the Downloads folder.
+    pub downloads_dir: Option<PathBuf>,
 }
 
 pub fn desktop_incoming_capabilities() -> Vec<String> {
@@ -76,6 +83,18 @@ pub fn desktop_incoming_capabilities() -> Vec<String> {
         "kdeconnect.sms.attachment_file",
         "kdeconnect.contacts.response_uids_timestamps",
         "kdeconnect.contacts.response_vcards",
+        "kdeconnect.clipboard",
+        "kdeconnect.clipboard.connect",
+        "kdeconnect.share.request",
+        "kdeconnect.share.request.update",
+        "kdeconnect.telephony",
+        "kdeconnect.findmyphone.request",
+        "kdeconnect.mpris",
+        "kdeconnect.mpris.request",
+        "kdeconnect.systemvolume.request",
+        "kdeconnect.mousepad.request",
+        "kdeconnect.runcommand.request",
+        "kdeconnect.sftp",
     ]
     .map(String::from)
     .to_vec()
@@ -96,6 +115,19 @@ pub fn desktop_outgoing_capabilities() -> Vec<String> {
         "kdeconnect.sms.request_attachment",
         "kdeconnect.contacts.request_all_uids_timestamps",
         "kdeconnect.contacts.request_vcards_by_uid",
+        "kdeconnect.battery",
+        "kdeconnect.clipboard",
+        "kdeconnect.clipboard.connect",
+        "kdeconnect.share.request",
+        "kdeconnect.share.request.update",
+        "kdeconnect.telephony.request_mute",
+        "kdeconnect.mpris",
+        "kdeconnect.mpris.request",
+        "kdeconnect.systemvolume",
+        "kdeconnect.mousepad.echo",
+        "kdeconnect.mousepad.keyboardstate",
+        "kdeconnect.runcommand",
+        "kdeconnect.sftp.request",
     ]
     .map(String::from)
     .to_vec()
@@ -119,6 +151,8 @@ impl Default for Config {
             sync_settle: Duration::from_secs(10),
             gm_binary: None,
             gm_fake: false,
+            desktop: None,
+            downloads_dir: None,
         }
     }
 }
@@ -206,6 +240,8 @@ struct Inner {
     mdns: Mutex<Option<mdns_sd::ServiceDaemon>>,
     db: Option<Db>,
     gm: Mutex<gm::Gm>,
+    desktop: Arc<dyn Desktop>,
+    plugins: Mutex<plugins::PluginState>,
 }
 
 /// Cheap to clone handle to the engine. All methods are non-blocking.
@@ -287,6 +323,7 @@ impl Core {
             }
         }
 
+        let desktop = config.desktop.clone().unwrap_or_else(|| Arc::new(NoDesktop));
         let inner = Arc::new(Inner {
             server_tls: tls::server_config(&identity)?,
             client_tls: tls::client_config(&identity)?,
@@ -306,6 +343,8 @@ impl Core {
             db,
             config,
             gm: Mutex::new(gm::Gm::default()),
+            desktop,
+            plugins: Mutex::new(plugins::PluginState::default()),
         });
         let core = Core { inner };
 
@@ -343,6 +382,7 @@ impl Core {
         }
 
         core.start_gm();
+        rt.spawn(core.clone().plugins_loop());
 
         // Announce known paired devices so UIs can list them right away.
         for snap in core.devices() {
@@ -896,6 +936,7 @@ impl Core {
                 self.emit(Event::SmsChanged { device_id: device_id.into(), thread_ids: vec![] });
             }
             "kdeconnect.notification" => self.handle_notification(device_id, addr, &p),
+            _ if self.handle_plugin(device_id, addr, &p) => {}
             other => self.log(format!("unhandled packet {other}")),
         }
     }
@@ -1213,6 +1254,7 @@ impl Core {
     }
 
     fn on_paired_connected(&self, device_id: &str) {
+        self.plugins_connected(device_id);
         if !self.inner.config.auto_sync {
             return;
         }

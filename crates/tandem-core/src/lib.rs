@@ -2,6 +2,7 @@
 
 pub mod contacts;
 pub mod db;
+pub mod desktop;
 pub mod fakephone;
 mod core;
 pub mod identity;
@@ -12,5 +13,6 @@ pub mod store;
 pub mod tls;
 
 pub use crate::core::{Config, Core, PacketHook};
+pub use desktop::{Desktop, NoDesktop};
 pub use model::*;
 pub use packet::Packet;

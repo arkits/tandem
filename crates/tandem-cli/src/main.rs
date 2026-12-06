@@ -48,6 +48,16 @@ enum Cmd {
     Send { device: String, to: String, text: String },
     /// List phone notifications.
     Notifications { device: String },
+    /// Send files to the device.
+    SendFile { device: String, #[arg(required = true)] files: Vec<std::path::PathBuf> },
+    /// Share a link (opens on the phone).
+    ShareUrl { device: String, url: String },
+    /// Put text on the device's clipboard.
+    Clipboard { device: String, text: String },
+    /// Show what is playing on the device, or send play-pause/next/previous/play/pause.
+    Media { device: String, action: Option<String> },
+    /// Get SFTP details for browsing the phone's storage.
+    Browse { device: String },
     /// Run and print every event.
     Watch,
     /// Run a simulated phone (auto-accepts pairing). Discovery is off; connect with --peer.
@@ -263,6 +273,91 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                     n.text.replace('\n', " "),
                     if n.reply_id.is_some() { " (replyable)" } else { "" }
                 );
+            }
+        }
+        Cmd::SendFile { device, files } => {
+            let id = wait_reachable(&core, &rx, &device, wait).await?;
+            let n = files.len();
+            if !core.send_files(&id, files) {
+                anyhow::bail!("nothing to send, or the device is not reachable");
+            }
+            let mut finished = 0;
+            let mut failed = 0;
+            drain_until(&rx, 3600, |e| {
+                if let Event::TransferChanged(t) = e {
+                    match &t.state {
+                        tandem_core::TransferState::Finished => {
+                            finished += 1;
+                            println!("sent {}", t.name);
+                        }
+                        tandem_core::TransferState::Failed(why) => {
+                            failed += 1;
+                            println!("failed {}: {why}", t.name);
+                        }
+                        tandem_core::TransferState::Running => {}
+                    }
+                }
+                finished + failed == n
+            })
+            .await;
+            if failed > 0 {
+                anyhow::bail!("{failed} of {n} files failed");
+            }
+        }
+        Cmd::ShareUrl { device, url } => {
+            let id = wait_reachable(&core, &rx, &device, wait).await?;
+            core.share_url(&id, &url);
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        Cmd::Clipboard { device, text } => {
+            let id = wait_reachable(&core, &rx, &device, wait).await?;
+            core.send_clipboard(&id, &text);
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        Cmd::Media { device, action } => {
+            let id = wait_reachable(&core, &rx, &device, wait).await?;
+            drain_until(&rx, 3, |_| false).await;
+            let players = core.media_players(&id);
+            if let Some(a) = action {
+                let action = match a.to_lowercase().as_str() {
+                    "play-pause" | "playpause" | "toggle" => tandem_core::MediaAction::PlayPause,
+                    "play" => tandem_core::MediaAction::Play,
+                    "pause" => tandem_core::MediaAction::Pause,
+                    "next" => tandem_core::MediaAction::Next,
+                    "previous" | "prev" => tandem_core::MediaAction::Previous,
+                    other => anyhow::bail!("unknown action {other}"),
+                };
+                let p = players.first().ok_or_else(|| anyhow::anyhow!("no media players on the device"))?;
+                core.media_control(&id, &p.name, action);
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            } else if players.is_empty() {
+                println!("nothing playing");
+            }
+            for p in core.media_players(&id) {
+                println!("{}: {} — {} [{}]", p.name, p.artist, p.title, if p.playing { "playing" } else { "paused" });
+            }
+        }
+        Cmd::Browse { device } => {
+            let id = wait_reachable(&core, &rx, &device, wait).await?;
+            core.browse_files(&id);
+            let mut out = None;
+            drain_until(&rx, 15, |e| match e {
+                Event::SftpReady { result, .. } => {
+                    out = Some(result.clone());
+                    true
+                }
+                _ => false,
+            })
+            .await;
+            match out {
+                Some(Ok(i)) => {
+                    println!("sftp://{}@{}:{}{}  password: {}", i.user, i.ip, i.port, i.path, i.password);
+                    for (path, name) in i.roots {
+                        println!("  {name}: {path}");
+                    }
+                }
+                Some(Err(e)) => anyhow::bail!("{e}"),
+                None => anyhow::bail!("the device didn't answer"),
             }
         }
         Cmd::Watch => {

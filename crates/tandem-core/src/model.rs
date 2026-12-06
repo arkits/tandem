@@ -41,7 +41,17 @@ pub struct DeviceSnapshot {
 
 impl DeviceSnapshot {
     pub fn supports_sms(&self) -> bool {
-        self.outgoing_capabilities.iter().any(|c| c == "kdeconnect.sms.messages")
+        self.sends("kdeconnect.sms.messages")
+    }
+
+    /// The device sends packets of this type.
+    pub fn sends(&self, kind: &str) -> bool {
+        self.outgoing_capabilities.iter().any(|c| c == kind)
+    }
+
+    /// The device accepts packets of this type.
+    pub fn accepts(&self, kind: &str) -> bool {
+        self.incoming_capabilities.iter().any(|c| c == kind)
     }
 }
 
@@ -208,6 +218,24 @@ pub enum Event {
     GmChanged(GmStatus),
     /// A message could not be sent.
     SendFailed { device_id: String, reason: String },
+    /// The phone shared a file, link or text. Files are already saved.
+    ShareReceived { device_id: String, shared: Shared },
+    /// Progress or completion of a file transfer.
+    TransferChanged(Transfer),
+    /// Incoming or ongoing call on the phone.
+    Call { device_id: String, call: Call },
+    /// The phone asked this computer to ring.
+    FindMyDevice { device_id: String },
+    /// The phone's media players changed.
+    MediaChanged { device_id: String },
+    /// The phone sent its clipboard (already applied through `Desktop`).
+    ClipboardReceived { device_id: String, text: String },
+    /// Answer to `Core::browse_files`.
+    SftpReady { device_id: String, result: Result<SftpInfo, String> },
+    /// A full-size MMS attachment was downloaded (see `Core::request_attachment`).
+    AttachmentReady { device_id: String, unique_identifier: String, path: std::path::PathBuf },
+    /// The phone ran one of this computer's commands.
+    CommandRun { device_id: String, name: String },
     /// Free-form diagnostics.
     Log(String),
 }
@@ -247,4 +275,218 @@ impl GmStatus {
             GmState::Connecting | GmState::Connected | GmState::Reconnecting | GmState::PhoneOffline | GmState::Error
         )
     }
+}
+
+// ------------------------------------------------------------------ plugins
+
+/// Something the phone shared with this computer.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Shared {
+    /// A file, already saved to the downloads folder.
+    File { path: std::path::PathBuf },
+    Url(String),
+    Text(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum TransferState {
+    Running,
+    Finished,
+    Failed(String),
+}
+
+/// A file being sent to or received from a device.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Transfer {
+    pub id: u64,
+    pub device_id: String,
+    pub name: String,
+    pub incoming: bool,
+    pub done: u64,
+    pub total: u64,
+    pub state: TransferState,
+    /// Where a received file was saved, or the file being sent.
+    pub path: Option<std::path::PathBuf>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallState {
+    Ringing,
+    Talking,
+    Missed,
+    /// The call ended or was rejected.
+    Ended,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Call {
+    pub state: CallState,
+    pub number: String,
+    /// Contact name from the phone, falling back to the number.
+    pub name: String,
+    pub photo: Option<Arc<Vec<u8>>>,
+}
+
+/// A media player, either on the phone (controlled from here) or on this
+/// computer (controlled from the phone).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MediaPlayer {
+    pub name: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub playing: bool,
+    pub position_ms: i64,
+    pub length_ms: i64,
+    /// 0-100.
+    pub volume: i64,
+    pub can_play: bool,
+    pub can_pause: bool,
+    pub can_next: bool,
+    pub can_previous: bool,
+    pub can_seek: bool,
+    pub art_url: String,
+    pub art: Option<Arc<Vec<u8>>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MediaAction {
+    Play,
+    Pause,
+    PlayPause,
+    Stop,
+    Next,
+    Previous,
+    /// 0-100.
+    SetVolume(i64),
+    /// Relative, in milliseconds.
+    Seek(i64),
+    /// Absolute, in milliseconds.
+    SetPosition(i64),
+}
+
+impl MediaAction {
+    pub fn from_name(s: &str) -> Option<Self> {
+        Some(match s {
+            "Play" => Self::Play,
+            "Pause" => Self::Pause,
+            "PlayPause" => Self::PlayPause,
+            "Stop" => Self::Stop,
+            "Next" => Self::Next,
+            "Previous" => Self::Previous,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Play => "Play",
+            Self::Pause => "Pause",
+            Self::PlayPause => "PlayPause",
+            Self::Stop => "Stop",
+            Self::Next => "Next",
+            Self::Previous => "Previous",
+            _ => return None,
+        })
+    }
+}
+
+/// Output volume of this computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Volume {
+    /// 0-100.
+    pub level: i64,
+    pub muted: bool,
+}
+
+/// Credentials for the phone's SFTP server (the "Browse files" feature).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SftpInfo {
+    pub ip: String,
+    pub port: u16,
+    pub user: String,
+    pub password: String,
+    pub path: String,
+    /// Storage roots offered by the phone, with display names.
+    pub roots: Vec<(String, String)>,
+}
+
+/// A shell command the phone can run on this computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Command {
+    pub name: String,
+    pub command: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerButton {
+    Left,
+    Right,
+    Middle,
+    Back,
+    Forward,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Modifiers {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    /// Super / Windows / Command.
+    pub meta: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpecialKey {
+    Backspace,
+    Tab,
+    Return,
+    Left,
+    Up,
+    Right,
+    Down,
+    PageUp,
+    PageDown,
+    Home,
+    End,
+    Delete,
+    Escape,
+    /// F1-F12.
+    F(u8),
+}
+
+impl SpecialKey {
+    /// KDE Connect's `specialKey` numbering.
+    pub fn from_code(code: i64) -> Option<Self> {
+        Some(match code {
+            1 => Self::Backspace,
+            2 => Self::Tab,
+            3 | 12 => Self::Return,
+            4 => Self::Left,
+            5 => Self::Up,
+            6 => Self::Right,
+            7 => Self::Down,
+            8 => Self::PageUp,
+            9 => Self::PageDown,
+            10 => Self::Home,
+            11 => Self::End,
+            13 => Self::Delete,
+            14 => Self::Escape,
+            21..=32 => Self::F((code - 20) as u8),
+            _ => return None,
+        })
+    }
+}
+
+/// Remote input from the phone (touchpad and keyboard).
+#[derive(Debug, Clone, PartialEq)]
+pub enum InputEvent {
+    Move { dx: f64, dy: f64 },
+    Scroll { dx: f64, dy: f64 },
+    Click(PointerButton),
+    DoubleClick,
+    Press(PointerButton),
+    Release(PointerButton),
+    Text { text: String, mods: Modifiers },
+    Key { key: SpecialKey, mods: Modifiers },
 }

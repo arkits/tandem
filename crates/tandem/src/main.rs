@@ -3,6 +3,7 @@
 mod app;
 mod assets;
 mod chrome_signin;
+mod desktop;
 mod google_signin;
 mod hub;
 mod images;
@@ -26,7 +27,14 @@ fn main() -> anyhow::Result<()> {
     std::fs::create_dir_all(&data_dir)?;
     let prefs = settings::Settings::load(data_dir.join("settings.json"));
 
-    let mut config = Config { data_dir: Some(data_dir), name: prefs.device_name.clone(), ..Config::default() };
+    let flags = std::sync::Arc::new(desktop::Flags::default());
+    flags.set(&prefs);
+    let mut config = Config {
+        data_dir: Some(data_dir),
+        name: prefs.device_name.clone(),
+        desktop: Some(std::sync::Arc::new(desktop::MacDesktop::new(flags.clone()))),
+        ..Config::default()
+    };
     config.gm_fake = std::env::var_os("TANDEM_GM_FAKE").is_some();
     if std::env::var_os("TANDEM_NO_DISCOVERY").is_some() {
         config.enable_mdns = false;
@@ -44,6 +52,7 @@ fn main() -> anyhow::Result<()> {
         gpui_kit::init(cx);
         cx.set_global(prefs);
         cx.set_global(settings::CoreHandle(core.clone()));
+        cx.set_global(settings::DesktopFlags(flags.clone()));
         app::bind_keys(cx);
         platform::init_notifications();
         hub::start(events, cx);

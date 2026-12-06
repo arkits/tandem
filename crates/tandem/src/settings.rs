@@ -31,6 +31,16 @@ pub struct Settings {
     pub notify_phone: bool,
     /// Overrides the computer's name as seen by phones. Applies on restart.
     pub device_name: Option<String>,
+    /// Share the clipboard with the phone, both ways.
+    pub sync_clipboard: bool,
+    /// Let the phone move the pointer and type (Remote input).
+    pub remote_input: bool,
+    /// Let the phone control music and the volume on this Mac.
+    pub phone_controls_media: bool,
+    /// Open links shared from the phone right away.
+    pub open_shared_links: bool,
+    /// Banners for calls on the phone.
+    pub notify_calls: bool,
     #[serde(skip)]
     pub path: Option<PathBuf>,
 }
@@ -45,6 +55,11 @@ impl Default for Settings {
             notify_messages: true,
             notify_phone: true,
             device_name: None,
+            sync_clipboard: true,
+            remote_input: true,
+            phone_controls_media: true,
+            open_shared_links: true,
+            notify_calls: true,
             path: None,
         }
     }
@@ -76,6 +91,11 @@ impl Settings {
 pub struct CoreHandle(pub Core);
 impl Global for CoreHandle {}
 
+/// Feature switches read by the engine's desktop integration.
+#[derive(Clone)]
+pub struct DesktopFlags(pub std::sync::Arc<crate::desktop::Flags>);
+impl Global for DesktopFlags {}
+
 struct SettingsWindow(Option<AnyWindowHandle>);
 impl Global for SettingsWindow {}
 
@@ -98,6 +118,9 @@ pub fn apply(cx: &mut App) {
     for w in cx.windows() {
         let _ = w.update(cx, |_, window, _| window.set_background_appearance(bg));
     }
+    if let Some(f) = cx.try_global::<DesktopFlags>() {
+        f.0.set(&settings);
+    }
     crate::platform::set_dock_visible(settings.show_in_dock);
     crate::tray::set_visible(settings.show_menu_bar, cx);
     cx.refresh_windows();
@@ -116,18 +139,20 @@ enum Tab {
     General,
     Appearance,
     Notifications,
+    Features,
     Devices,
     Rcs,
     About,
 }
 
 impl Tab {
-    const ALL: [Tab; 6] = [Tab::General, Tab::Appearance, Tab::Notifications, Tab::Devices, Tab::Rcs, Tab::About];
+    const ALL: [Tab; 7] = [Tab::General, Tab::Appearance, Tab::Notifications, Tab::Features, Tab::Devices, Tab::Rcs, Tab::About];
     fn label(self) -> &'static str {
         match self {
             Tab::General => "General",
             Tab::Appearance => "Appearance",
             Tab::Notifications => "Notifications",
+            Tab::Features => "Features",
             Tab::Devices => "Devices",
             Tab::Rcs => "RCS",
             Tab::About => "About",
@@ -138,6 +163,7 @@ impl Tab {
             Tab::General => Icon::Settings,
             Tab::Appearance => Icon::Palette,
             Tab::Notifications => Icon::Bell,
+            Tab::Features => Icon::Bolt,
             Tab::Devices => Icon::Phone,
             Tab::Rcs => Icon::Messages,
             Tab::About => Icon::Info,
@@ -148,6 +174,8 @@ impl Tab {
 pub struct SettingsView {
     tab: Tab,
     name: Entity<InputState>,
+    cmd_name: Entity<InputState>,
+    cmd_line: Entity<InputState>,
     _subs: Vec<Subscription>,
 }
 
@@ -177,7 +205,9 @@ impl SettingsView {
             }
         })
         .detach();
-        SettingsView { tab: Tab::General, name, _subs: subs }
+        let cmd_name = cx.new(|cx| InputState::new(window, cx).placeholder("Name, e.g. Lock screen"));
+        let cmd_line = cx.new(|cx| InputState::new(window, cx).placeholder("Shell command, e.g. pmset displaysleepnow"));
+        SettingsView { tab: Tab::General, name, cmd_name, cmd_line, _subs: subs }
     }
 
     pub fn open(cx: &mut App) {
@@ -325,10 +355,18 @@ impl SettingsView {
                         s,
                     )
                     .into_any_element(),
+                    Self::row(
+                        "Calls",
+                        Some("Incoming and missed calls on your phone."),
+                        toggle("n-calls", st.notify_calls, s).on_click(cx.listener(|_, _, _, cx| update(cx, |s| s.notify_calls = !s.notify_calls))),
+                        s,
+                    )
+                    .into_any_element(),
                 ],
                 s,
             )
             .into_any_element()],
+            Tab::Features => self.render_features(s, cx),
             Tab::Devices => {
                 let core = cx.global::<CoreHandle>().0.clone();
                 let rows: Vec<AnyElement> = core
@@ -440,6 +478,129 @@ impl SettingsView {
 }
 
 impl SettingsView {
+    fn render_features(&mut self, s: &Style, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let st = cx.global::<Settings>().clone();
+        let core = cx.global::<CoreHandle>().0.clone();
+        let field = |input: &Entity<InputState>, w: f32| {
+            div().w(px(w)).flex_none().h(px(28.)).px(px(8.)).rounded(px(6.)).bg(s.content).border_1().border_color(s.hairline).flex().items_center().child(Input::new(input).appearance(false))
+        };
+        let downloads = core.downloads_dir();
+        let needs_access = st.remote_input && !crate::desktop::input_permitted();
+
+        let mut commands: Vec<AnyElement> = core
+            .commands()
+            .into_iter()
+            .map(|(key, c)| {
+                let core = core.clone();
+                Self::row(
+                    &c.name,
+                    Some(&c.command),
+                    crate::app::pill(SharedString::from(format!("rm-{key}")), "Remove", s, false).on_click(move |_, _, cx| {
+                        if let Err(e) = core.remove_command(&key) {
+                            tracing::warn!("removing command: {e:#}");
+                        }
+                        cx.refresh_windows();
+                    }),
+                    s,
+                )
+                .into_any_element()
+            })
+            .collect();
+        commands.push(
+            div()
+                .px(px(14.))
+                .py(px(10.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(field(&self.cmd_name, 130.))
+                .child(div().flex_1().min_w_0().child(field(&self.cmd_line, 210.)))
+                .child(crate::app::pill("add-cmd", "Add", s, true).on_click(cx.listener(|this, _, window, cx| {
+                    let name = this.cmd_name.read(cx).value().trim().to_string();
+                    let line = this.cmd_line.read(cx).value().trim().to_string();
+                    if name.is_empty() || line.is_empty() {
+                        return;
+                    }
+                    let core = cx.global::<CoreHandle>().0.clone();
+                    if let Err(e) = core.add_command(&name, &line) {
+                        tracing::warn!("adding command: {e:#}");
+                    }
+                    this.cmd_name.update(cx, |s, cx| s.set_value("", window, cx));
+                    this.cmd_line.update(cx, |s, cx| s.set_value("", window, cx));
+                    cx.notify();
+                })))
+                .into_any_element(),
+        );
+
+        vec![
+            Self::group(
+                "SHARING",
+                vec![
+                    Self::row(
+                        "Sync clipboard",
+                        Some("Text you copy on this Mac goes to your phone, and the other way round."),
+                        toggle("f-clip", st.sync_clipboard, s).on_click(cx.listener(|_, _, _, cx| update(cx, |s| s.sync_clipboard = !s.sync_clipboard))),
+                        s,
+                    )
+                    .into_any_element(),
+                    Self::row(
+                        "Open shared links",
+                        Some("Links shared from your phone open in your browser right away."),
+                        toggle("f-links", st.open_shared_links, s).on_click(cx.listener(|_, _, _, cx| update(cx, |s| s.open_shared_links = !s.open_shared_links))),
+                        s,
+                    )
+                    .into_any_element(),
+                    Self::row(
+                        "Received files",
+                        Some(&downloads.display().to_string()),
+                        crate::app::pill("show-dl", "Show", s, false).on_click(move |_, _, cx| cx.open_with_system(&downloads)),
+                        s,
+                    )
+                    .into_any_element(),
+                ],
+                s,
+            )
+            .into_any_element(),
+            Self::group(
+                "CONTROL FROM YOUR PHONE",
+                vec![
+                    Self::row(
+                        "Remote input",
+                        Some(if needs_access {
+                            "Needs Accessibility access: allow Tandem in System Settings → Privacy & Security → Accessibility."
+                        } else {
+                            "Use your phone as a touchpad and keyboard for this Mac."
+                        }),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .when(needs_access, |d| {
+                                d.child(crate::app::pill("ax", "Grant Access…", s, false).on_click(|_, _, cx| {
+                                    crate::desktop::request_input_permission();
+                                    cx.refresh_windows();
+                                }))
+                            })
+                            .child(toggle("f-input", st.remote_input, s).on_click(cx.listener(|_, _, _, cx| update(cx, |s| s.remote_input = !s.remote_input)))),
+                        s,
+                    )
+                    .into_any_element(),
+                    Self::row(
+                        "Music and volume",
+                        Some("Your phone can play, pause and skip in Music or Spotify, and change this Mac's volume."),
+                        toggle("f-media", st.phone_controls_media, s)
+                            .on_click(cx.listener(|_, _, _, cx| update(cx, |s| s.phone_controls_media = !s.phone_controls_media))),
+                        s,
+                    )
+                    .into_any_element(),
+                ],
+                s,
+            )
+            .into_any_element(),
+            Self::group("COMMANDS YOUR PHONE CAN RUN", commands, s).into_any_element(),
+        ]
+    }
+
     fn render_rcs(&mut self, s: &Style, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let core = cx.global::<CoreHandle>().0.clone();
         let gm = core.gm_status();
@@ -447,8 +608,17 @@ impl SettingsView {
         let signing_in = crate::google_signin::is_open();
         let (label, detail): (&str, String) = match gm.state {
             GmState::Unavailable => ("Not installed", "The tandem-gm helper wasn't found next to Tandem. Build the app with scripts/bundle-macos.sh.".into()),
-            GmState::LoggedOut if signing_in => ("Signing in…", "Finish signing in to Google in the browser window that opened.".into()),
-            GmState::LoggedOut => ("Not linked", "Link Google Messages to see RCS chats.".into()),
+            GmState::LoggedOut if signing_in => (
+                "Signing in…",
+                match crate::chrome_signin::browser() {
+                    Some(b) => format!("Finish signing in to Google in {}. Tandem picks it up once Google Messages opens there, which can take up to 30 seconds.", b.app),
+                    None => "Finish signing in to Google in the window that opened.".into(),
+                },
+            ),
+            GmState::LoggedOut => (
+                "Not linked",
+                crate::chrome_signin::last_error().unwrap_or_else(|| "Link Google Messages to see RCS chats.".into()),
+            ),
             GmState::Pairing if gm.emoji.is_some() => ("Confirm on your phone", "Tap the matching emoji in Google Messages.".into()),
             GmState::Pairing if gm.qr.is_some() => ("Waiting for your phone", "Scan the code below.".into()),
             GmState::Pairing => ("Contacting your phone…", "Open Google Messages on your phone.".into()),

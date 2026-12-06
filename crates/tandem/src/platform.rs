@@ -6,6 +6,8 @@
 //! Unbundled (`cargo run`) falls back to `osascript`, which macOS attributes to
 //! Script Editor.
 
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 /// What a banner refers to, so a click or reply can be routed back.
@@ -15,6 +17,10 @@ pub enum Target {
     Thread { device: String, thread: i64 },
     /// A mirrored phone notification; `reply_id` when it supports replies.
     PhoneNotification { device: String, reply_id: Option<String> },
+    /// A received file: clicking reveals it in Finder.
+    File(PathBuf),
+    /// "Your phone is ringing this Mac": clicking stops the sound.
+    StopRinging,
     /// Anything else (pairing, ping).
     App,
 }
@@ -45,11 +51,21 @@ fn encode(t: &Target) -> String {
         Target::PhoneNotification { device, reply_id } => {
             format!("app|{nonce}|{device}|{}", reply_id.as_deref().unwrap_or(""))
         }
+        Target::File(p) => format!("fil|{nonce}|{}", p.display()),
+        Target::StopRinging => format!("rng|{nonce}"),
         Target::App => format!("gen|{nonce}"),
     }
 }
 
 fn decode(id: &str) -> Target {
+    if let Some(rest) = id.strip_prefix("fil|") {
+        if let Some((_, path)) = rest.split_once('|') {
+            return Target::File(PathBuf::from(path));
+        }
+    }
+    if id.starts_with("rng|") {
+        return Target::StopRinging;
+    }
     let parts: Vec<&str> = id.splitn(4, '|').collect();
     match parts.as_slice() {
         ["sms", _, device, thread] => match thread.parse() {
@@ -237,6 +253,103 @@ mod mac {
     }
 }
 
+// ------------------------------------------------------------------ find my Mac
+
+static RINGING: AtomicBool = AtomicBool::new(false);
+
+/// Play an alert sound over and over (for about a minute) until [`stop_ringing`].
+pub fn start_ringing() {
+    if RINGING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(|| {
+        let started = std::time::Instant::now();
+        while RINGING.load(Ordering::SeqCst) && started.elapsed() < std::time::Duration::from_secs(60) {
+            #[cfg(target_os = "macos")]
+            let played = std::process::Command::new("afplay")
+                .args(["-v", "2", "/System/Library/Sounds/Sosumi.aiff"])
+                .status()
+                .is_ok();
+            #[cfg(not(target_os = "macos"))]
+            let played = false;
+            if !played {
+                std::thread::sleep(std::time::Duration::from_millis(800));
+            }
+        }
+        RINGING.store(false, Ordering::SeqCst);
+    });
+}
+
+pub fn stop_ringing() {
+    RINGING.store(false, Ordering::SeqCst);
+}
+
+pub fn is_ringing() -> bool {
+    RINGING.load(Ordering::SeqCst)
+}
+
+// ------------------------------------------------------------------ phone files (SFTP)
+
+fn find_tool(name: &str) -> Option<PathBuf> {
+    ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
+        .iter()
+        .map(|d| Path::new(d).join(name))
+        .find(|p| p.exists())
+}
+
+fn is_mounted(dir: &Path) -> bool {
+    std::process::Command::new("mount")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).contains(&format!(" on {} ", dir.display())))
+        .unwrap_or(false)
+}
+
+/// Open the phone's storage in Finder. Mounts it with sshfs (macFUSE) when
+/// available, otherwise hands an sftp:// link to whatever app handles it
+/// (Cyberduck, Transmit, ForkLift…). Blocking; run it off the UI thread.
+pub fn open_phone_files(info: &tandem_core::SftpInfo, phone_name: &str, mount_root: &Path) -> Result<String, String> {
+    let safe: String = phone_name.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' { c } else { '_' }).collect();
+    let safe = if safe.trim().is_empty() { "Phone".to_string() } else { safe.trim().to_string() };
+    if let Some(sshfs) = find_tool("sshfs") {
+        let dir = mount_root.join(&safe);
+        if !is_mounted(&dir) {
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let mut child = std::process::Command::new(sshfs)
+                .arg(format!("{}@{}:{}", info.user, info.ip, info.path))
+                .arg(&dir)
+                .args(["-p", &info.port.to_string()])
+                .args(["-o", "password_stdin", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null"])
+                .args(["-o", "reconnect", "-o", &format!("volname={safe}")])
+                .stdin(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .map_err(|e| e.to_string())?;
+            if let Some(mut stdin) = child.stdin.take() {
+                use std::io::Write;
+                let _ = writeln!(stdin, "{}", info.password);
+            }
+            let out = child.wait_with_output().map_err(|e| e.to_string())?;
+            if !out.status.success() {
+                return Err(format!("Couldn't mount the phone: {}", String::from_utf8_lossy(&out.stderr).trim()));
+            }
+        }
+        let _ = std::process::Command::new("open").arg(&dir).status();
+        return Ok(format!("{safe} is open in Finder"));
+    }
+    let enc = |s: &str| -> String {
+        s.bytes()
+            .map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+            .collect()
+    };
+    let url = format!("sftp://{}:{}@{}:{}{}", enc(&info.user), enc(&info.password), info.ip, info.port, info.path);
+    let opened = std::process::Command::new("open").arg(&url).status().is_ok_and(|s| s.success());
+    if opened {
+        Ok("Opened your phone's files in your SFTP app".into())
+    } else {
+        Err("To browse your phone, install macFUSE and sshfs, or an SFTP app such as Cyberduck.".into())
+    }
+}
+
 /// Show or hide the Dock icon (regular vs accessory app).
 pub fn set_dock_visible(visible: bool) {
     #[cfg(target_os = "macos")]
@@ -282,6 +395,8 @@ mod tests {
             Target::Thread { device: "abc_123".into(), thread: 42 },
             Target::PhoneNotification { device: "d".into(), reply_id: Some("r|with|pipes".into()) },
             Target::PhoneNotification { device: "d".into(), reply_id: None },
+            Target::File("/Users/me/Downloads/a|b.jpg".into()),
+            Target::StopRinging,
             Target::App,
         ] {
             assert_eq!(decode(&encode(&t)), t);

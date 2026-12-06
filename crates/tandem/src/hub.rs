@@ -3,7 +3,7 @@
 //! banners and the menu bar extra.
 
 use gpui_kit::*;
-use tandem_core::Event;
+use tandem_core::{CallState, Event, Shared, TransferState};
 
 use crate::platform::{self, Response, Target};
 use crate::settings::{CoreHandle, Settings};
@@ -96,6 +96,76 @@ fn side_effects(e: &Event, cx: &mut App) {
             let name = core.device(device_id).map(|d| d.name).unwrap_or_default();
             platform::notify(Target::App, &name, "Ping!", message.as_deref().unwrap_or(""), "ping");
         }
+        Event::ShareReceived { device_id, shared } => {
+            let phone = core.device(device_id).map(|d| d.name).unwrap_or_default();
+            match shared {
+                Shared::File { path } => {
+                    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    platform::notify(Target::File(path.clone()), &format!("Received from {phone}"), "", &name, "files");
+                }
+                Shared::Url(url) => {
+                    if settings.open_shared_links {
+                        cx.open_url(url);
+                    }
+                    platform::notify(Target::App, &format!("Link from {phone}"), "", url, "files");
+                }
+                Shared::Text(text) => {
+                    crate::desktop::set_clipboard_text(text);
+                    platform::notify(Target::App, &format!("Text from {phone}"), "Copied to the clipboard", text, "files");
+                }
+            }
+        }
+        Event::TransferChanged(t) => {
+            if let TransferState::Failed(reason) = &t.state {
+                let what = if t.incoming { "Couldn't receive" } else { "Couldn't send" };
+                platform::notify(Target::App, &format!("{what} {}", t.name), "", reason, "files");
+            }
+        }
+        Event::Call { device_id, call } if settings.notify_calls => {
+            let phone = core.device(device_id).map(|d| d.name).unwrap_or_default();
+            let number = if call.name != call.number { call.number.clone() } else { String::new() };
+            match call.state {
+                CallState::Ringing => {
+                    platform::notify(Target::App, &call.name, &format!("Incoming call on {phone}"), &number, "calls");
+                }
+                CallState::Missed => {
+                    platform::notify(Target::App, &call.name, "Missed call", &number, "calls");
+                }
+                _ => {}
+            }
+        }
+        Event::FindMyDevice { device_id } => {
+            let phone = core.device(device_id).map(|d| d.name).unwrap_or_default();
+            platform::start_ringing();
+            platform::notify(Target::StopRinging, "Find My Mac", &format!("{phone} is looking for this Mac"), "Click to stop the sound.", "ring");
+            crate::app::open_main(cx);
+        }
+        Event::SftpReady { device_id, result } => {
+            let phone = core.device(device_id).map(|d| d.name).unwrap_or_default();
+            match result.clone() {
+                Ok(info) => {
+                    let root = tandem_core::Config::default_data_dir()
+                        .map(|d| d.join("Phones"))
+                        .unwrap_or_else(|| std::env::temp_dir().join("Tandem Phones"));
+                    let task = cx.background_executor().spawn(async move { platform::open_phone_files(&info, &phone, &root) });
+                    cx.spawn(async move |cx| {
+                        let r = task.await;
+                        cx.update(|cx| match r {
+                            Ok(msg) => crate::app::toast_main(msg, cx),
+                            Err(e) => {
+                                crate::app::toast_main(e.clone(), cx);
+                                platform::notify(Target::App, "Can't browse phone files", "", &e, "errors");
+                            }
+                        });
+                    })
+                    .detach();
+                }
+                Err(e) => {
+                    platform::notify(Target::App, &format!("Can't browse {phone}"), "", &e, "errors");
+                }
+            }
+        }
+        Event::AttachmentReady { path, .. } => cx.open_with_system(path),
         _ => {}
     }
 }
@@ -108,6 +178,11 @@ fn handle_responses(cx: &mut App) {
             Response::Open(Target::Thread { thread, .. }) => crate::app::open_thread_external(thread, cx),
             Response::Open(Target::PhoneNotification { .. }) => crate::app::open_section(crate::app::Section::Notifications, cx),
             Response::Open(Target::App) => crate::app::open_main(cx),
+            Response::Open(Target::File(path)) => cx.reveal_path(&path),
+            Response::Open(Target::StopRinging) => {
+                platform::stop_ringing();
+                cx.refresh_windows();
+            }
             Response::Reply(Target::Thread { device, thread }, text) => {
                 let conv = core.conversations(&device).into_iter().find(|c| c.thread_id == thread);
                 if let Some(c) = conv {

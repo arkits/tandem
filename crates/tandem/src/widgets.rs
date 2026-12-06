@@ -31,6 +31,17 @@ pub enum Icon {
     Person,
     ChevronDown,
     ChevronUp,
+    Play,
+    Pause,
+    Next,
+    Previous,
+    Upload,
+    Download,
+    Call,
+    BellOff,
+    Paperclip,
+    Close,
+    Music,
 }
 
 impl Icon {
@@ -59,6 +70,17 @@ impl Icon {
             Icon::Person => "icons/user.svg",
             Icon::ChevronDown => "icons/chevron-down.svg",
             Icon::ChevronUp => "icons/chevron-up.svg",
+            Icon::Play => "icons/play.svg",
+            Icon::Pause => "icons/pause.svg",
+            Icon::Next => "icons/skip-forward.svg",
+            Icon::Previous => "icons/skip-back.svg",
+            Icon::Upload => "icons/upload.svg",
+            Icon::Download => "icons/download.svg",
+            Icon::Call => "icons/phone-call.svg",
+            Icon::BellOff => "icons/bell-off.svg",
+            Icon::Paperclip => "icons/paperclip.svg",
+            Icon::Close => "icons/x.svg",
+            Icon::Music => "icons/music.svg",
         }
     }
 

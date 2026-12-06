@@ -38,6 +38,9 @@ impl Msg {
 
 pub struct FakePhone {
     msgs: Mutex<Vec<Msg>>,
+    /// Every packet the phone received from the computer, oldest first.
+    received: Mutex<Vec<Packet>>,
+    playing: Mutex<bool>,
 }
 
 const CONTACTS: &[(&str, &str, &str)] = &[
@@ -82,7 +85,7 @@ impl FakePhone {
         for i in 0..60 {
             push(5, 20000 - i * 60, CONTACTS[3].2, &format!("Message {i} in a long thread"), i % 3 == 0);
         }
-        Arc::new(FakePhone { msgs: Mutex::new(msgs) })
+        Arc::new(FakePhone { msgs: Mutex::new(msgs), received: Mutex::new(Vec::new()), playing: Mutex::new(true) })
     }
 
     pub fn config(self: &Arc<Self>, name: &str) -> anyhow::Result<Config> {
@@ -103,6 +106,19 @@ impl FakePhone {
                 "kdeconnect.notification.reply",
                 "kdeconnect.notification.action",
                 "kdeconnect.findmyphone.request",
+                "kdeconnect.battery",
+                "kdeconnect.clipboard",
+                "kdeconnect.clipboard.connect",
+                "kdeconnect.share.request",
+                "kdeconnect.share.request.update",
+                "kdeconnect.telephony.request_mute",
+                "kdeconnect.mpris",
+                "kdeconnect.mpris.request",
+                "kdeconnect.systemvolume",
+                "kdeconnect.mousepad.echo",
+                "kdeconnect.mousepad.keyboardstate",
+                "kdeconnect.runcommand",
+                "kdeconnect.sftp.request",
             ]
             .map(String::from)
             .to_vec(),
@@ -114,10 +130,23 @@ impl FakePhone {
                 "kdeconnect.contacts.response_uids_timestamps",
                 "kdeconnect.contacts.response_vcards",
                 "kdeconnect.notification",
+                "kdeconnect.clipboard",
+                "kdeconnect.clipboard.connect",
+                "kdeconnect.share.request",
+                "kdeconnect.telephony",
+                "kdeconnect.findmyphone.request",
+                "kdeconnect.mpris",
+                "kdeconnect.mpris.request",
+                "kdeconnect.systemvolume.request",
+                "kdeconnect.mousepad.request",
+                "kdeconnect.runcommand.request",
+                "kdeconnect.sftp",
             ]
             .map(String::from)
             .to_vec(),
             hook: Some(hook),
+            // Files sent to the fake phone stay out of the real Downloads folder.
+            downloads_dir: Some(std::env::temp_dir().join("tandem-fake-phone")),
             ..Config::default()
         })
     }
@@ -172,8 +201,87 @@ impl FakePhone {
         }
     }
 
+    /// Packets of a type the phone has received, oldest first.
+    pub fn received(&self, kind: &str) -> Vec<Packet> {
+        self.received.lock().iter().filter(|p| p.kind == kind).cloned().collect()
+    }
+
+    /// Simulate a call: `event` is "ringing", "talking" or "missedCall";
+    /// `cancel` ends it.
+    pub fn call(&self, core: &Core, device_id: &str, event: &str, cancel: bool) {
+        let mut body = json!({ "event": event, "phoneNumber": CONTACTS[2].2, "contactName": CONTACTS[2].1 });
+        if cancel {
+            body["isCancel"] = json!(true);
+        }
+        core.send_packet(device_id, Packet::new("kdeconnect.telephony", body));
+    }
+
+    fn now_playing(&self) -> Packet {
+        Packet::new(
+            "kdeconnect.mpris",
+            json!({
+                "player": "Spotify",
+                "title": "Weightless",
+                "artist": "Marconi Union",
+                "album": "Weightless",
+                "isPlaying": *self.playing.lock(),
+                "pos": 61_000,
+                "length": 480_000,
+                "volume": 70,
+                "canPlay": true, "canPause": true, "canGoNext": true, "canGoPrevious": true, "canSeek": true,
+            }),
+        )
+    }
+
     fn handle(&self, core: &Core, dev: &str, p: &Packet) -> bool {
+        self.received.lock().push(p.clone());
         match p.kind.as_str() {
+            "kdeconnect.mpris.request" => {
+                if p.bool("requestPlayerList") == Some(true) {
+                    core.send_packet(dev, Packet::new("kdeconnect.mpris", json!({ "playerList": ["Spotify"], "supportAlbumArtPayload": true })));
+                }
+                if p.string("player").as_deref() == Some("Spotify") {
+                    match p.string("action").as_deref() {
+                        Some("PlayPause") => {
+                            let mut playing = self.playing.lock();
+                            *playing = !*playing;
+                        }
+                        Some("Play") => *self.playing.lock() = true,
+                        Some("Pause") => *self.playing.lock() = false,
+                        _ => {}
+                    }
+                    core.send_packet(dev, self.now_playing());
+                }
+                true
+            }
+            "kdeconnect.sftp.request" => {
+                core.send_packet(
+                    dev,
+                    Packet::new(
+                        "kdeconnect.sftp",
+                        json!({
+                            "ip": "127.0.0.1", "port": 1739, "user": "kdeconnect", "password": "hunter2",
+                            "path": "/storage/emulated/0",
+                            "multiPaths": ["/storage/emulated/0", "/storage/emulated/0/DCIM/Camera"],
+                            "pathNames": ["All files", "Camera pictures"],
+                        }),
+                    ),
+                );
+                true
+            }
+            "kdeconnect.sms.request_attachment" => {
+                let uid = p.string("unique_identifier").unwrap_or_default();
+                let pk = Packet::new("kdeconnect.sms.attachment_file", json!({ "filename": uid }));
+                if let Err(e) = core.send_with_payload(dev, pk, TINY_PNG.to_vec()) {
+                    tracing::warn!("fake phone attachment: {e}");
+                }
+                true
+            }
+            "kdeconnect.telephony.request_mute"
+            | "kdeconnect.systemvolume"
+            | "kdeconnect.mousepad.echo"
+            | "kdeconnect.mousepad.keyboardstate"
+            | "kdeconnect.runcommand" => true,
             "kdeconnect.sms.request_conversations" => {
                 let msgs = self.msgs.lock().clone();
                 let mut threads: Vec<i64> = msgs.iter().map(|m| m.thread).collect();
