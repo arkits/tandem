@@ -37,6 +37,12 @@ cargo run -p tandem-cli -- sms "Pixel"      # list conversations
 cargo test -p tandem-core                   # unit tests + loopback end-to-end tests
 ```
 
+`scripts/bundle-macos.sh release --universal` builds an arm64 + x86_64 app (and `tandem-cli`).
+
+### CI and nightlies
+
+GitHub Actions (`.github/workflows/ci.yml`) runs `cargo fmt --check`, clippy, the build and the tests on macOS, plus gofmt, `go vet` and build for `tandem-gm`, on every push to `main` and every pull request. `nightly.yml` runs daily at 08:00 UTC: if `main` has changed since the last nightly, it runs CI and then republishes the **nightly** pre-release on GitHub with a universal, ad-hoc-signed `Tandem.app` zip and `tandem-cli`. Start it by hand from the Actions tab (tick *force* to rebuild an unchanged `main`).
+
 To develop the UI without a phone:
 
 ```sh
