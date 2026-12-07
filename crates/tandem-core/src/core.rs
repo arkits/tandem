@@ -184,6 +184,8 @@ struct Dev {
     cert_der: Vec<u8>,
     pair_state: PairState,
     pair_timestamp: i64,
+    /// Bumped on every pairing attempt, so a stale timeout can't cancel a newer one.
+    pair_gen: u64,
     battery: Option<Battery>,
     signal: Option<(i64, String)>,
     messages: MessageStore,
@@ -208,6 +210,7 @@ impl Dev {
             cert_der: vec![],
             pair_state: PairState::NotPaired,
             pair_timestamp: 0,
+            pair_gen: 0,
             battery: None,
             signal: None,
             messages: MessageStore::default(),
@@ -1180,7 +1183,10 @@ impl Core {
                 let core = self.clone();
                 let device_id = device_id.to_string();
                 self.inner.rt.spawn(async move {
-                    match core.download_payload(addr.ip(), port, size).await {
+                    match core
+                        .download_payload(&device_id, addr.ip(), port, size)
+                        .await
+                    {
                         Ok(bytes) => {
                             let icon = Arc::new(bytes);
                             let updated = core
@@ -1207,15 +1213,70 @@ impl Core {
         }
     }
 
-    async fn download_payload(&self, ip: IpAddr, port: u16, size: i64) -> anyhow::Result<Vec<u8>> {
+    /// The certificate a device proved it owns on its link (pinned once paired).
+    fn device_cert(&self, device_id: &str) -> anyhow::Result<Vec<u8>> {
+        self.with_dev(device_id, |d| d.cert_der.clone())
+            .filter(|c| !c.is_empty())
+            .ok_or_else(|| anyhow!("no certificate for {device_id}"))
+    }
+
+    /// Connect to a payload a device offers, checking that the server is that device.
+    async fn connect_payload(
+        &self,
+        device_id: &str,
+        ip: IpAddr,
+        port: u16,
+        connect_timeout: Duration,
+    ) -> anyhow::Result<tokio_rustls::client::TlsStream<TcpStream>> {
+        let expected = self.device_cert(device_id)?;
+        let tcp = tokio::time::timeout(connect_timeout, TcpStream::connect((ip, port))).await??;
+        let connector = TlsConnector::from(self.inner.client_tls.clone());
+        let tls = tokio::time::timeout(
+            Duration::from_secs(10),
+            connector.connect(rustls::pki_types::ServerName::IpAddress(ip.into()), tcp),
+        )
+        .await
+        .context("TLS timeout")??;
+        if !peer_is(tls.get_ref().1.peer_certificates(), &expected) {
+            bail!("payload server is not {device_id}");
+        }
+        Ok(tls)
+    }
+
+    /// Wait for `device_id` to connect to a payload listener. Connections from
+    /// anyone else (who can't present the device's certificate) are dropped.
+    pub(crate) async fn accept_payload(
+        &self,
+        device_id: &str,
+        listener: &TcpListener,
+    ) -> anyhow::Result<tokio_rustls::server::TlsStream<TcpStream>> {
+        let expected = self.device_cert(device_id)?;
+        let acceptor = TlsAcceptor::from(self.inner.server_tls.clone());
+        loop {
+            let (tcp, from) = listener.accept().await?;
+            match tokio::time::timeout(Duration::from_secs(10), acceptor.accept(tcp)).await {
+                Ok(Ok(tls)) if peer_is(tls.get_ref().1.peer_certificates(), &expected) => {
+                    return Ok(tls)
+                }
+                Ok(Ok(_)) => self.log(format!("payload fetch from {from} is not {device_id}")),
+                Ok(Err(e)) => self.log(format!("payload TLS from {from} failed: {e}")),
+                Err(_) => self.log(format!("payload TLS from {from} timed out")),
+            }
+        }
+    }
+
+    async fn download_payload(
+        &self,
+        device_id: &str,
+        ip: IpAddr,
+        port: u16,
+        size: i64,
+    ) -> anyhow::Result<Vec<u8>> {
         if !(0..=MAX_PAYLOAD_BYTES).contains(&size) {
             bail!("payload size {size} out of range");
         }
-        let tcp =
-            tokio::time::timeout(Duration::from_secs(5), TcpStream::connect((ip, port))).await??;
-        let connector = TlsConnector::from(self.inner.client_tls.clone());
-        let mut tls = connector
-            .connect(rustls::pki_types::ServerName::IpAddress(ip.into()), tcp)
+        let mut tls = self
+            .connect_payload(device_id, ip, port, Duration::from_secs(5))
             .await?;
         let mut buf = Vec::with_capacity(size as usize);
         tokio::time::timeout(
@@ -1252,11 +1313,11 @@ impl Core {
         let mut info = serde_json::Map::new();
         info.insert("port".into(), json!(port));
         p.payload_transfer_info = Some(info);
-        let acceptor = TlsAcceptor::from(self.inner.server_tls.clone());
+        let core = self.clone();
+        let device = device_id.to_string();
         self.inner.rt.spawn(async move {
             let serve = async {
-                let (tcp, _) = listener.accept().await?;
-                let mut tls = acceptor.accept(tcp).await?;
+                let mut tls = core.accept_payload(&device, &listener).await?;
                 tls.write_all(&data).await?;
                 tls.shutdown().await?;
                 anyhow::Ok(())
@@ -1334,13 +1395,19 @@ impl Core {
     }
 
     fn start_pair_timeout(&self, device_id: &str, expect: PairState) {
+        let Some(gen) = self.with_dev(device_id, |d| {
+            d.pair_gen += 1;
+            d.pair_gen
+        }) else {
+            return;
+        };
         let core = self.clone();
         let id = device_id.to_string();
         self.inner.rt.spawn(async move {
             tokio::time::sleep(PAIR_TIMEOUT).await;
             let timed_out = core
                 .with_dev(&id, |d| {
-                    if d.pair_state == expect {
+                    if d.pair_state == expect && d.pair_gen == gen {
                         d.pair_state = PairState::NotPaired;
                         true
                     } else {
@@ -1741,6 +1808,13 @@ impl Core {
     pub fn fingerprint(&self) -> String {
         tls::fingerprint(&self.inner.identity.cert_der)
     }
+}
+
+/// Whether a TLS peer presented exactly this certificate.
+fn peer_is(certs: Option<&[rustls::pki_types::CertificateDer<'_>]>, expected: &[u8]) -> bool {
+    certs
+        .and_then(|c| c.first())
+        .is_some_and(|c| c.as_ref() == expected)
 }
 
 fn bind_udp(port: u16) -> anyhow::Result<UdpSocket> {

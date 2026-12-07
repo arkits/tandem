@@ -525,3 +525,44 @@ async fn sftp_and_attachments() {
     })
     .await;
 }
+
+/// A payload is only handed to the device it was offered to: someone else on
+/// the network who connects to the payload port first gets nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn payload_refuses_strangers() {
+    use tokio::io::AsyncReadExt;
+
+    let r = paired(59716).await;
+    let secret = b"for the phone only".to_vec();
+    r.mac
+        .send_with_payload(
+            &r.phone_id,
+            Packet::new("kdeconnect.test.payload", json!({})),
+            secret.clone(),
+        )
+        .unwrap();
+    let mut offer = None;
+    poll(|| {
+        offer = r.sim.received("kdeconnect.test.payload").pop();
+        offer.is_some()
+    })
+    .await;
+    let port = offer.unwrap().payload_port().unwrap();
+
+    let stranger = tandem_core::identity::Identity::ephemeral("Stranger", "laptop").unwrap();
+    let connector = tokio_rustls::TlsConnector::from(tls::client_config(&stranger).unwrap());
+    let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let mut got = Vec::new();
+    if let Ok(mut s) = connector
+        .connect(
+            rustls::pki_types::ServerName::IpAddress(std::net::IpAddr::from([127, 0, 0, 1]).into()),
+            tcp,
+        )
+        .await
+    {
+        let _ = tokio::time::timeout(Duration::from_secs(5), s.read_to_end(&mut got)).await;
+    }
+    assert!(got.is_empty(), "stranger received the payload");
+}

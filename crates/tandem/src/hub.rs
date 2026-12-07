@@ -159,7 +159,9 @@ fn side_effects(e: &Event, cx: &mut App) {
                     );
                 }
                 Shared::Url(url) => {
-                    if settings.open_shared_links {
+                    // Only open web links by themselves; other schemes (file:, smb:,
+                    // custom app URLs) could launch things on this Mac.
+                    if settings.open_shared_links && is_web_url(url) {
                         cx.open_url(url);
                     }
                     platform::notify(Target::App, &format!("Link from {phone}"), "", url, "files");
@@ -317,5 +319,29 @@ fn handle_responses(cx: &mut App) {
             }
             Response::Reply(..) => {}
         }
+    }
+}
+
+/// An http(s) link, safe to open in the browser without asking.
+fn is_web_url(url: &str) -> bool {
+    url.trim_start()
+        .split_once("://")
+        .is_some_and(|(scheme, rest)| {
+            matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https") && !rest.is_empty()
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_web_url;
+
+    #[test]
+    fn only_web_links_open() {
+        assert!(is_web_url("https://example.com/a"));
+        assert!(is_web_url("HTTP://example.com"));
+        assert!(!is_web_url("file:///Applications/Calculator.app"));
+        assert!(!is_web_url("smb://host/share"));
+        assert!(!is_web_url("javascript:alert(1)"));
+        assert!(!is_web_url("https://"));
     }
 }

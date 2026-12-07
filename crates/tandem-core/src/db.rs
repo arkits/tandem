@@ -68,60 +68,27 @@ impl Db {
     pub fn save_messages(&self, device: &str, msgs: &[SmsMessage]) -> anyhow::Result<()> {
         let mut conn = self.conn.lock();
         let tx = conn.transaction()?;
-        {
-            let mut stmt = tx.prepare_cached(
-                "INSERT OR REPLACE INTO messages
-                 (device, thread_id, date, uid, body, addresses, kind, read, event, sub_id, attachments)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-            )?;
-            for m in msgs {
-                let atts: Vec<Value> = m
-                    .attachments
-                    .iter()
-                    .map(|a| {
-                        json!({
-                            "part_id": a.part_id,
-                            "mime_type": a.mime_type,
-                            "unique_identifier": a.unique_identifier,
-                            "thumbnail": a.thumbnail.as_ref().map(|t| b64().encode(t.as_slice())),
-                        })
-                    })
-                    .collect();
-                stmt.execute(params![
-                    device,
-                    m.thread_id,
-                    m.date,
-                    m.uid,
-                    m.body,
-                    serde_json::to_string(&m.addresses)?,
-                    m.kind,
-                    m.read,
-                    m.event,
-                    m.sub_id,
-                    serde_json::to_string(&atts)?,
-                ])?;
-            }
-        }
+        insert_messages(&tx, device, msgs)?;
         tx.commit()?;
         Ok(())
     }
 
-    /// Save messages, first dropping earlier copies with the same uid (whose date may differ).
+    /// Save messages, first dropping earlier copies with the same uid (whose date may
+    /// differ). Both happen in one transaction.
     pub fn replace_messages(&self, device: &str, msgs: &[SmsMessage]) -> anyhow::Result<()> {
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction()?;
         {
-            let mut conn = self.conn.lock();
-            let tx = conn.transaction()?;
-            {
-                let mut stmt = tx.prepare_cached(
-                    "DELETE FROM messages WHERE device = ?1 AND thread_id = ?2 AND uid = ?3",
-                )?;
-                for m in msgs {
-                    stmt.execute(params![device, m.thread_id, m.uid])?;
-                }
+            let mut stmt = tx.prepare_cached(
+                "DELETE FROM messages WHERE device = ?1 AND thread_id = ?2 AND uid = ?3",
+            )?;
+            for m in msgs {
+                stmt.execute(params![device, m.thread_id, m.uid])?;
             }
-            tx.commit()?;
         }
-        self.save_messages(device, msgs)
+        insert_messages(&tx, device, msgs)?;
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn load_messages(&self, device: &str) -> anyhow::Result<Vec<SmsMessage>> {
@@ -218,6 +185,46 @@ impl Db {
         conn.execute("DELETE FROM contacts WHERE device = ?1", params![device])?;
         Ok(())
     }
+}
+
+fn insert_messages(
+    tx: &rusqlite::Transaction<'_>,
+    device: &str,
+    msgs: &[SmsMessage],
+) -> anyhow::Result<()> {
+    let mut stmt = tx.prepare_cached(
+        "INSERT OR REPLACE INTO messages
+         (device, thread_id, date, uid, body, addresses, kind, read, event, sub_id, attachments)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+    )?;
+    for m in msgs {
+        let atts: Vec<Value> = m
+            .attachments
+            .iter()
+            .map(|a| {
+                json!({
+                    "part_id": a.part_id,
+                    "mime_type": a.mime_type,
+                    "unique_identifier": a.unique_identifier,
+                    "thumbnail": a.thumbnail.as_ref().map(|t| b64().encode(t.as_slice())),
+                })
+            })
+            .collect();
+        stmt.execute(params![
+            device,
+            m.thread_id,
+            m.date,
+            m.uid,
+            m.body,
+            serde_json::to_string(&m.addresses)?,
+            m.kind,
+            m.read,
+            m.event,
+            m.sub_id,
+            serde_json::to_string(&atts)?,
+        ])?;
+    }
+    Ok(())
 }
 
 fn parse_attachments(s: &str) -> Vec<Attachment> {

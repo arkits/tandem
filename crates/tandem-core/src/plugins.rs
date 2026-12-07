@@ -16,8 +16,7 @@ use anyhow::{anyhow, bail};
 use base64::Engine;
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
-use tokio_rustls::{TlsAcceptor, TlsConnector};
+use tokio::net::TcpListener;
 
 use super::Core;
 use crate::model::*;
@@ -261,7 +260,9 @@ impl Core {
             let mut t = core.new_transfer(&device_id, &name, true, size.max(0) as u64);
             let result = async {
                 tokio::fs::create_dir_all(&dir).await?;
-                let dest = unique_path(&dir, &name);
+                // Claim the name now, so two files with the same name received at
+                // the same time don't overwrite each other.
+                let dest = reserve_path(&dir, &name)?;
                 let part = dest.with_file_name(format!(
                     ".{}.part",
                     dest.file_name()
@@ -269,10 +270,11 @@ impl Core {
                         .unwrap_or("download")
                 ));
                 let r = core
-                    .download_to_file(addr.ip(), port, size, &part, t.id)
+                    .download_to_file(&device_id, addr.ip(), port, size, &part, t.id)
                     .await;
                 if let Err(e) = r {
                     let _ = tokio::fs::remove_file(&part).await;
+                    let _ = tokio::fs::remove_file(&dest).await;
                     return Err(e);
                 }
                 tokio::fs::rename(&part, &dest).await?;
@@ -454,6 +456,7 @@ impl Core {
     /// Stream a payload into a file, reporting progress.
     async fn download_to_file(
         &self,
+        device_id: &str,
         ip: IpAddr,
         port: u16,
         size: i64,
@@ -463,11 +466,8 @@ impl Core {
         if !(0..=MAX_FILE_BYTES).contains(&size) {
             bail!("file size {size} out of range");
         }
-        let tcp =
-            tokio::time::timeout(Duration::from_secs(10), TcpStream::connect((ip, port))).await??;
-        let connector = TlsConnector::from(self.inner.client_tls.clone());
-        let mut tls = connector
-            .connect(rustls::pki_types::ServerName::IpAddress(ip.into()), tcp)
+        let mut tls = self
+            .connect_payload(device_id, ip, port, Duration::from_secs(10))
             .await?;
         let mut file = tokio::fs::File::create(dest).await?;
         let mut buf = vec![0u8; 256 * 1024];
@@ -491,7 +491,7 @@ impl Core {
         Ok(())
     }
 
-    /// Offer a file as a packet payload and stream it to whoever connects.
+    /// Offer a file as a packet payload and stream it to the device when it connects.
     async fn serve_file(
         &self,
         device_id: &str,
@@ -509,11 +509,12 @@ impl Core {
         if !self.send_packet(device_id, p) {
             bail!("device not reachable");
         }
-        let (tcp, _) = tokio::time::timeout(Duration::from_secs(60), listener.accept())
-            .await
-            .map_err(|_| anyhow!("the device didn't fetch the file"))??;
-        let acceptor = TlsAcceptor::from(self.inner.server_tls.clone());
-        let mut tls = tokio::time::timeout(Duration::from_secs(10), acceptor.accept(tcp)).await??;
+        let mut tls = tokio::time::timeout(
+            Duration::from_secs(60),
+            self.accept_payload(device_id, &listener),
+        )
+        .await
+        .map_err(|_| anyhow!("the device didn't fetch the file"))??;
         let mut file = tokio::fs::File::open(path).await?;
         let mut buf = vec![0u8; 256 * 1024];
         let mut done: u64 = 0;
@@ -713,7 +714,10 @@ impl Core {
             let core = self.clone();
             let device_id = device_id.to_string();
             self.inner.rt.spawn(async move {
-                match core.download_payload(addr.ip(), port, size).await {
+                match core
+                    .download_payload(&device_id, addr.ip(), port, size)
+                    .await
+                {
                     Ok(bytes) => {
                         let bytes = Arc::new(bytes);
                         let ok = {
@@ -1107,19 +1111,25 @@ impl Core {
         let result = if let Some(err) = p.string("errorMessage") {
             Err(err)
         } else {
-            match (
-                p.string("ip"),
-                p.int("port").and_then(|v| u16::try_from(v).ok()),
-            ) {
-                (Some(ip), Some(port)) => {
+            // These end up as arguments to sshfs and in an sftp:// URL, so only
+            // accept well-formed values (a user like "-oProxyCommand=…" would
+            // otherwise be read by ssh as an option).
+            let ip = p.string("ip").filter(|ip| ip.parse::<IpAddr>().is_ok());
+            let user = p.string("user").filter(|u| valid_sftp_user(u));
+            let path = p
+                .string("path")
+                .filter(|s| s.starts_with('/') && !s.chars().any(char::is_control))
+                .unwrap_or_else(|| "/".into());
+            match (ip, p.int("port").and_then(|v| u16::try_from(v).ok()), user) {
+                (Some(ip), Some(port), Some(user)) => {
                     let paths = p.string_list("multiPaths");
                     let names = p.string_list("pathNames");
                     Ok(SftpInfo {
                         ip,
                         port,
-                        user: p.string("user").unwrap_or_default(),
+                        user,
                         password: p.string("password").unwrap_or_default(),
-                        path: p.string("path").unwrap_or_else(|| "/".into()),
+                        path,
                         roots: paths
                             .iter()
                             .enumerate()
@@ -1132,7 +1142,7 @@ impl Core {
                             .collect(),
                     })
                 }
-                _ => Err("The phone sent incomplete connection details.".into()),
+                _ => Err("The phone sent incomplete or invalid connection details.".into()),
             }
         };
         self.emit(Event::SftpReady {
@@ -1243,7 +1253,9 @@ impl Core {
         self.inner.rt.spawn(async move {
             let r = async {
                 tokio::fs::create_dir_all(&dir).await?;
-                let bytes = core.download_payload(addr.ip(), port, size).await?;
+                let bytes = core
+                    .download_payload(&device_id, addr.ip(), port, size)
+                    .await?;
                 tokio::fs::write(&dest, bytes).await?;
                 anyhow::Ok(())
             }
@@ -1364,6 +1376,15 @@ pub(crate) fn input_events(p: &Packet) -> Vec<InputEvent> {
     out
 }
 
+/// A plain user name: letters, digits, `_`, `-` and `.`, not starting with `-`.
+fn valid_sftp_user(u: &str) -> bool {
+    !u.is_empty()
+        && u.len() <= 64
+        && !u.starts_with('-')
+        && u.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
 fn bind_payload_listener() -> anyhow::Result<TcpListener> {
     for port in 1739..=1764u16 {
         if let Ok(l) = std::net::TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, port)) {
@@ -1389,22 +1410,32 @@ fn sanitize_file_name(name: &str) -> String {
     }
 }
 
-/// `dir/name`, or `dir/name (2).ext` etc. if taken.
-fn unique_path(dir: &Path, name: &str) -> PathBuf {
-    let first = dir.join(name);
-    if !first.exists() {
-        return first;
-    }
+/// Create an empty `dir/name`, or `dir/name (2).ext` etc. if taken, and return
+/// its path. Creating the file claims the name atomically.
+fn reserve_path(dir: &Path, name: &str) -> std::io::Result<PathBuf> {
     let p = Path::new(name);
     let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or(name);
     let ext = p.extension().and_then(|s| s.to_str());
-    (2..)
-        .map(|i| match ext {
-            Some(e) => dir.join(format!("{stem} ({i}).{e}")),
-            None => dir.join(format!("{stem} ({i})")),
-        })
-        .find(|p| !p.exists())
-        .expect("some name is free")
+    for i in 1..10_000 {
+        let candidate = match (i, ext) {
+            (1, _) => dir.join(name),
+            (_, Some(e)) => dir.join(format!("{stem} ({i}).{e}")),
+            (_, None) => dir.join(format!("{stem} ({i})")),
+        };
+        match std::fs::File::options()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(_) => return Ok(candidate),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        format!("no free name for {name}"),
+    ))
 }
 
 fn attachment_file_name(unique_identifier: &str, mime: &str) -> String {
@@ -1466,19 +1497,15 @@ mod tests {
     }
 
     #[test]
-    fn unique_paths() {
+    fn reserved_paths_are_unique() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(unique_path(dir.path(), "a.txt"), dir.path().join("a.txt"));
-        std::fs::write(dir.path().join("a.txt"), "x").unwrap();
-        assert_eq!(
-            unique_path(dir.path(), "a.txt"),
-            dir.path().join("a (2).txt")
-        );
-        std::fs::write(dir.path().join("a (2).txt"), "x").unwrap();
-        assert_eq!(
-            unique_path(dir.path(), "a.txt"),
-            dir.path().join("a (3).txt")
-        );
+        let d = dir.path();
+        assert_eq!(reserve_path(d, "a.txt").unwrap(), d.join("a.txt"));
+        // The first call claimed the name, so the next one gets a new one.
+        assert_eq!(reserve_path(d, "a.txt").unwrap(), d.join("a (2).txt"));
+        assert_eq!(reserve_path(d, "a.txt").unwrap(), d.join("a (3).txt"));
+        assert_eq!(reserve_path(d, "b").unwrap(), d.join("b"));
+        assert_eq!(reserve_path(d, "b").unwrap(), d.join("b (2)"));
     }
 
     #[test]
@@ -1525,6 +1552,16 @@ mod tests {
             }]
         );
         assert!(input_events(&pk(json!({}))).is_empty());
+    }
+
+    #[test]
+    fn sftp_users() {
+        assert!(valid_sftp_user("kdeconnect"));
+        assert!(valid_sftp_user("u0_a123"));
+        assert!(!valid_sftp_user(""));
+        assert!(!valid_sftp_user("-oProxyCommand=touch /tmp/x"));
+        assert!(!valid_sftp_user("a b"));
+        assert!(!valid_sftp_user("a@b"));
     }
 
     #[test]
