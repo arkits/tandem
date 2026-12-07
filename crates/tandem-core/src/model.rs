@@ -172,6 +172,8 @@ pub struct Conversation {
     pub avatar: Option<Arc<Vec<u8>>>,
     /// Came from Google Messages and is an RCS chat.
     pub rcs: bool,
+    /// Looks like spam: unknown sender, never replied to, junk content (see `spam`).
+    pub spam: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

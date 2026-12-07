@@ -49,7 +49,15 @@ fn side_effects(e: &Event, cx: &mut App) {
     let settings = cx.global::<Settings>().clone();
     let core = cx.global::<CoreHandle>().0.clone();
     match e {
-        Event::SmsReceived { device_id, message } if settings.notify_messages => {
+        // No banners for spam while it is hidden.
+        Event::SmsReceived { device_id, message }
+            if settings.notify_messages
+                && !(settings.hide_spam
+                    && core
+                        .conversations(device_id)
+                        .iter()
+                        .any(|c| c.thread_id == message.thread_id && c.spam)) =>
+        {
             let viewing = cx.global::<Viewing>().0.clone();
             let main_active = crate::app::main_window_active(cx);
             if !(main_active && viewing == Some((device_id.clone(), message.thread_id))) {

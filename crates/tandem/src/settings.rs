@@ -41,6 +41,8 @@ pub struct Settings {
     pub open_shared_links: bool,
     /// Banners for calls on the phone.
     pub notify_calls: bool,
+    /// Hide conversations that look like spam from the message list.
+    pub hide_spam: bool,
     #[serde(skip)]
     pub path: Option<PathBuf>,
 }
@@ -60,6 +62,7 @@ impl Default for Settings {
             phone_controls_media: true,
             open_shared_links: true,
             notify_calls: true,
+            hide_spam: true,
             path: None,
         }
     }
@@ -962,12 +965,18 @@ fn sign_in_with_google(core: Core, device: Option<String>, cx: &mut App) {
         match result {
             crate::google_signin::Poll::Pending => {}
             crate::google_signin::Poll::Done(cookies) => {
-                tracing::info!("google sign-in finished ({} cookies), pairing", cookies.len());
+                tracing::info!(
+                    "google sign-in finished ({} cookies), pairing",
+                    cookies.len()
+                );
                 core.gm_link_google(device.as_deref(), cookies);
                 break;
             }
             crate::google_signin::Poll::Closed => {
-                tracing::info!("google sign-in closed: {:?}", crate::chrome_signin::last_error());
+                tracing::info!(
+                    "google sign-in closed: {:?}",
+                    crate::chrome_signin::last_error()
+                );
                 break;
             }
         }

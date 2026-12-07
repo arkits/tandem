@@ -250,7 +250,7 @@ pub fn refresh(cx: &mut App) {
                 s,
                 core.conversations(&d.id)
                     .iter()
-                    .filter(|c| c.unread)
+                    .filter(|c| c.unread && !(c.spam && cx.global::<Settings>().hide_spam))
                     .count(),
             )
         }
@@ -438,7 +438,9 @@ impl Render for Popover {
         let mut convs: Vec<AnyElement> = Vec::new();
         let mut notifs: Vec<AnyElement> = Vec::new();
         if let Some(d) = dev.as_ref().filter(|d| d.pair_state == PairState::Paired) {
-            for c in core.conversations(&d.id).into_iter().take(5) {
+            let hide_spam = cx.global::<Settings>().hide_spam;
+            let recent = core.conversations(&d.id).into_iter();
+            for c in recent.filter(|c| !(hide_spam && c.spam)).take(5) {
                 let tid = c.thread_id;
                 let av = avatar(&c.display_name, c.avatar.as_ref(), px(30.), &s, cx);
                 convs.push(

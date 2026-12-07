@@ -665,18 +665,27 @@ impl Core {
     // ------------------------------------------------------------ queries used by Core
 
     pub(super) fn gm_conversations(&self, device_id: &str) -> Vec<Conversation> {
-        let items: Vec<(GmConv, Option<SmsMessage>)> = {
+        // (conversation, latest message, user replied, newest incoming text)
+        type Item = (GmConv, Option<SmsMessage>, bool, Option<String>);
+        let items: Vec<Item> = {
             let gm = self.inner.gm.lock();
             gm.convs
                 .iter()
-                .map(|(t, c)| (c.clone(), gm.store.latest(*t).cloned()))
+                .map(|(t, c)| {
+                    (
+                        c.clone(),
+                        gm.store.latest(*t).cloned(),
+                        c.latest_from_me || gm.store.has_outgoing(*t),
+                        gm.store.last_incoming(*t).map(|m| m.body.clone()),
+                    )
+                })
                 .collect()
         };
         let st = self.inner.state.lock();
         let contacts = st.devices.get(device_id).map(|d| &d.contacts);
         let mut out: Vec<Conversation> = items
             .into_iter()
-            .map(|(c, latest)| {
+            .map(|(c, latest, replied, incoming)| {
                 let thread_id = thread_of(&c.id);
                 let addresses = c.numbers();
                 let one = (addresses.len() == 1 && !c.is_group).then(|| addresses[0].clone());
@@ -707,6 +716,9 @@ impl Core {
                         attachments: vec![],
                     },
                 };
+                let incoming = incoming.unwrap_or_else(|| c.latest_text.clone());
+                let spam = !c.is_group
+                    && crate::spam::is_spam(&addresses, contact.is_some(), replied, &incoming);
                 Conversation {
                     thread_id,
                     display_name,
@@ -715,6 +727,7 @@ impl Core {
                     addresses,
                     latest,
                     rcs: c.rcs,
+                    spam,
                 }
             })
             .collect();

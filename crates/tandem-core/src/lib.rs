@@ -9,6 +9,7 @@ pub mod identity;
 pub mod model;
 pub mod packet;
 pub mod sms;
+pub mod spam;
 pub mod store;
 pub mod tls;
 

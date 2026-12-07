@@ -72,6 +72,22 @@ impl MessageStore {
         self.threads.get(&thread_id)?.keys().next().map(|k| k.0)
     }
 
+    /// Whether the user has sent anything in the thread.
+    pub fn has_outgoing(&self, thread_id: i64) -> bool {
+        self.threads
+            .get(&thread_id)
+            .is_some_and(|t| t.values().any(|m| m.is_outgoing()))
+    }
+
+    /// The newest message the user received in the thread.
+    pub fn last_incoming(&self, thread_id: i64) -> Option<&SmsMessage> {
+        self.threads
+            .get(&thread_id)?
+            .values()
+            .rev()
+            .find(|m| !m.is_outgoing())
+    }
+
     pub fn thread_len(&self, thread_id: i64) -> usize {
         self.threads.get(&thread_id).map_or(0, |t| t.len())
     }
@@ -106,6 +122,13 @@ impl MessageStore {
                 } else {
                     None
                 };
+                let known = addresses.iter().any(|a| contacts.lookup(a).is_some());
+                let spam = crate::spam::is_spam(
+                    &addresses,
+                    known,
+                    self.has_outgoing(thread_id),
+                    self.last_incoming(thread_id).map_or("", |m| &m.body),
+                );
                 Some(Conversation {
                     thread_id,
                     display_name: if names.is_empty() {
@@ -118,6 +141,7 @@ impl MessageStore {
                     latest,
                     avatar,
                     rcs: false,
+                    spam,
                 })
             })
             .collect();

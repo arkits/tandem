@@ -339,7 +339,8 @@ impl TandemApp {
                     this.auto_open_after = None;
                     if this.thread.is_none() && !this.composing_new {
                         this.ensure_conversations();
-                        if let Some(first) = this.conversations.first().map(|c| c.thread_id) {
+                        let first = this.visible_conversations(cx).next().map(|c| c.thread_id);
+                        if let Some(first) = first {
                             this.open_thread(first, window, cx);
                         }
                     }
@@ -491,15 +492,24 @@ impl TandemApp {
         }
     }
 
-    fn ensure_list_rows(&mut self) {
+    /// Conversations shown in the list and counted in badges: spam is left out
+    /// while the "hide spam" setting is on.
+    fn visible_conversations(&self, cx: &App) -> impl Iterator<Item = &Conversation> {
+        let hide = cx.global::<settings::Settings>().hide_spam;
+        self.conversations.iter().filter(move |c| !(hide && c.spam))
+    }
+
+    fn ensure_list_rows(&mut self, cx: &App) {
         self.ensure_conversations();
         let q = self.query.trim().to_lowercase();
-        if self.list_key.as_deref() == Some(q.as_str()) {
+        // Search always covers everything, spam included.
+        let hide = cx.global::<settings::Settings>().hide_spam && q.is_empty();
+        let key = format!("{hide}:{q}");
+        if self.list_key.as_deref() == Some(key.as_str()) {
             return;
         }
         let rows: Vec<ListRow> = if q.is_empty() {
-            self.conversations
-                .iter()
+            self.visible_conversations(cx)
                 .cloned()
                 .map(ListRow::Conv)
                 .collect()
@@ -530,7 +540,7 @@ impl TandemApp {
             rows
         };
         self.list_rows = Rc::new(rows);
-        self.list_key = Some(q);
+        self.list_key = Some(key);
     }
 
     fn on_event(&mut self, e: Event, window: &mut Window, cx: &mut Context<Self>) {
@@ -1236,7 +1246,7 @@ fn render_row(r: &Row, s: &Style, open: &OpenAttachment) -> AnyElement {
 impl TandemApp {
     fn render_sidebar(&mut self, s: &Style, cx: &mut Context<Self>) -> impl IntoElement {
         let cur = self.current().cloned();
-        let unread = self.conversations.iter().filter(|c| c.unread).count();
+        let unread = self.visible_conversations(cx).filter(|c| c.unread).count();
         let notif_count = self.notifications.len();
         let active_transfers = self
             .transfers
@@ -1632,6 +1642,7 @@ impl TandemApp {
                     ),
                 };
                 let sel = matches!(r, ListRow::Conv(_)) && selected == Some(tid);
+                let is_spam = matches!(r, ListRow::Conv(c) if c.spam);
                 let (fg, muted) = if sel {
                     (s.selection_text, s.selection_text.opacity(0.8))
                 } else {
@@ -1686,6 +1697,16 @@ impl TandemApp {
                                                     .text_color(fg)
                                                     .child(name),
                                             )
+                                            .when(is_spam, |d| {
+                                                d.child(
+                                                    div()
+                                                        .flex_none()
+                                                        .text_size(px(10.5))
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(muted)
+                                                        .child("SPAM"),
+                                                )
+                                            })
                                             .child(
                                                 div()
                                                     .flex_none()
@@ -1717,12 +1738,14 @@ impl TandemApp {
     }
 
     fn render_conversation_list(&mut self, s: &Style, cx: &mut Context<Self>) -> impl IntoElement {
-        self.ensure_list_rows();
+        self.ensure_list_rows(cx);
         let n = self.list_rows.len();
         let paired = self
             .current()
             .is_some_and(|d| d.pair_state == PairState::Paired);
         let searching = !self.query.trim().is_empty();
+        let spam = self.conversations.iter().filter(|c| c.spam).count();
+        let hide_spam = cx.global::<settings::Settings>().hide_spam;
 
         div()
             .w(px(320.))
@@ -1769,6 +1792,39 @@ impl TandemApp {
                         ),
                 ),
             )
+            .when(spam > 0 && !searching, |d| {
+                let h = s.hover;
+                d.child(
+                    div()
+                        .px(px(18.))
+                        .pb(px(6.))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .text_size(px(11.5))
+                        .text_color(s.text_faint)
+                        .child(if hide_spam {
+                            format!("{spam} spam hidden")
+                        } else {
+                            format!("Showing {spam} spam")
+                        })
+                        .child(
+                            div()
+                                .id("spam-toggle")
+                                .px(px(8.))
+                                .py(px(2.))
+                                .rounded_full()
+                                .cursor_pointer()
+                                .text_color(s.accent)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .hover(move |d| d.bg(h))
+                                .child(if hide_spam { "Show" } else { "Hide" })
+                                .on_click(|_, _, cx| {
+                                    settings::update(cx, |s| s.hide_spam = !s.hide_spam)
+                                }),
+                        ),
+                )
+            })
             .child(if n == 0 {
                 div()
                     .flex_1()
