@@ -6889,17 +6889,6 @@ dependencies = [
 
 [[package]]
 name = "sha1"
-version = "0.10.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a978451301f4db1d02937a4ab3ccce137717b81826e79b7d49ffe3244a13c3b8"
-dependencies = [
- "cfg-if",
- "cpufeatures 0.2.17",
- "digest 0.10.7",
-]
-
-[[package]]
-name = "sha1"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aacc4cc499359472b4abe1bf11d0b12e688af9a805fa5e3016f9a386dc2d0214"
@@ -7376,11 +7365,9 @@ dependencies = [
 name = "tandem"
 version = "0.1.0"
 dependencies = [
- "aes",
  "anyhow",
  "async-channel",
  "block2 0.6.2",
- "cbc",
  "chrono",
  "core-foundation 0.10.1",
  "core-graphics 0.24.0",
@@ -7390,14 +7377,12 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-user-notifications",
  "objc2-web-kit",
- "pbkdf2",
  "qrcode",
  "resvg",
  "rusqlite",
  "rust-embed",
  "serde",
  "serde_json",
- "sha1 0.10.7",
  "tandem-core",
  "tracing",
  "tracing-subscriber",
@@ -7965,7 +7950,7 @@ dependencies = [
  "httparse",
  "log",
  "rand 0.10.4",
- "sha1 0.11.0",
+ "sha1",
  "thiserror 2.0.21",
 ]
 

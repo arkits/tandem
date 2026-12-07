@@ -2,7 +2,6 @@
 
 mod app;
 mod assets;
-mod chrome_fresh;
 mod chrome_signin;
 mod desktop;
 mod google_signin;

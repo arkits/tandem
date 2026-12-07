@@ -8,7 +8,7 @@
 //!
 //! WebKit windows can't use google.com passkeys, so when Chrome (or another
 //! Chromium browser) is installed the sign-in happens there instead; see
-//! `chrome_signin` and `chrome_fresh`. This window is the fallback.
+//! `chrome_signin`. This window is the fallback.
 
 use std::collections::HashMap;
 
@@ -57,61 +57,30 @@ pub fn pick(all: &[(String, String, String)]) -> Option<HashMap<String, String>>
     Some(out)
 }
 
-/// Where sign-in is happening.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
-    /// The user's own browser profile (needs Full Disk Access).
-    ExistingBrowser,
-    /// A separate browser window with a temporary profile.
-    FreshBrowser,
-    /// Tandem's WebKit window (no passkeys).
-    WebKit,
-}
-
-/// Start sign-in: reuse the browser's login if Tandem may read its profile,
-/// else a separate browser window, else a WebKit window.
+/// Start sign-in: in a separate Chromium window if there's a Chromium
+/// browser (passkeys work there), else a WebKit window.
 pub fn open() -> bool {
-    if crate::chrome_signin::can_read() && crate::chrome_signin::open() {
-        tracing::info!("google sign-in: reusing the browser's login");
-        return true;
-    }
-    if crate::chrome_fresh::open() {
-        tracing::info!("google sign-in: separate browser window (no Full Disk Access)");
+    if crate::chrome_signin::open() {
+        tracing::info!("google sign-in: separate browser window");
         return true;
     }
     tracing::info!("google sign-in: WebKit window");
     webkit::open()
 }
 
-pub fn mode() -> Option<Mode> {
-    if crate::chrome_signin::is_open() {
-        Some(Mode::ExistingBrowser)
-    } else if crate::chrome_fresh::is_open() {
-        Some(Mode::FreshBrowser)
-    } else if webkit::is_open() {
-        Some(Mode::WebKit)
-    } else {
-        None
-    }
-}
-
 pub fn is_open() -> bool {
-    mode().is_some()
+    crate::chrome_signin::is_open() || webkit::is_open()
 }
 
 pub fn poll() -> Poll {
-    for p in [crate::chrome_signin::poll, crate::chrome_fresh::poll, webkit::poll] {
-        match p() {
-            Poll::Closed => {}
-            other => return other,
-        }
+    match crate::chrome_signin::poll() {
+        Poll::Closed => webkit::poll(),
+        other => other,
     }
-    Poll::Closed
 }
 
 pub fn close() {
     crate::chrome_signin::close();
-    crate::chrome_fresh::close();
     webkit::close();
 }
 

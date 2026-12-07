@@ -786,10 +786,9 @@ impl SettingsView {
             GmState::Unavailable => ("Not installed", "The tandem-gm helper wasn't found next to Tandem. Build the app with scripts/bundle-macos.sh.".into()),
             GmState::LoggedOut if signing_in => (
                 "Signing in…",
-                match (crate::google_signin::mode(), crate::chrome_signin::browser()) {
-                    (Some(crate::google_signin::Mode::ExistingBrowser), Some(b)) => format!("Finish signing in to Google in {}. Tandem picks it up once Google Messages opens there, which can take up to 30 seconds.", b.app),
-                    (Some(crate::google_signin::Mode::FreshBrowser), _) => "Sign in to Google in the browser window that opened (passkeys work there). It closes by itself once Google Messages opens.".into(),
-                    _ => "Finish signing in to Google in the window that opened.".into(),
+                match crate::chrome_signin::browser().filter(|_| crate::chrome_signin::is_open()) {
+                    Some(b) => format!("Sign in to Google in the {} window that opened (passkeys work there). Once Google Messages loads, Tandem closes that window by itself.", b.app),
+                    None => "Finish signing in to Google in the window that opened.".into(),
                 },
             ),
             GmState::LoggedOut => (
@@ -870,34 +869,6 @@ impl SettingsView {
             s,
         )
         .into_any_element()];
-        if gm.state == GmState::LoggedOut && !signing_in && !crate::chrome_signin::can_read() {
-            if let Some(b) = crate::chrome_signin::browser() {
-                let note = format!(
-                    "Sign-in opens a separate {} window. To reuse the Google login already in {} instead, give Tandem Full Disk Access; macOS protects the browser's data otherwise.",
-                    b.app, b.app
-                );
-                out.push(
-                    Self::group(
-                        "USE YOUR BROWSER LOGIN",
-                        vec![Self::row(
-                            "Full Disk Access",
-                            Some(note.as_str()),
-                            crate::app::pill("gm-fda", "Open Settings", s, false)
-                                .on_click(|_, _, _| {
-                                    let _ = std::process::Command::new("open")
-                                        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
-                                        .spawn();
-                                })
-                                .into_any_element(),
-                            s,
-                        )
-                        .into_any_element()],
-                        s,
-                    )
-                    .into_any_element(),
-                );
-            }
-        }
         if let (GmState::Pairing, Some(emoji)) = (gm.state, gm.emoji.as_deref()) {
             out.push(
                 div()
