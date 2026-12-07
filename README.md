@@ -58,6 +58,8 @@ cargo test -p tandem-core                   # unit tests + loopback end-to-end t
 scripts/bundle-macos.sh release --universal # arm64 + x86_64 app and tandem-cli
 ```
 
+Or use `make`: `make run`, `make test`, `make check` (everything CI runs), `make help` for the rest.
+
 Native notifications need the app bundle. Run unbundled, macOS attributes banners to Script Editor.
 
 ### CLI
