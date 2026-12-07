@@ -21,6 +21,7 @@ Tandem is written in Rust, with a [GPUI](https://www.gpui.rs/) UI built on [gpui
 ## Features
 
 - **Messages**: conversation list with contacts, avatars and search; threads with MMS pictures (click for full size); send SMS and attach images.
+- **Spam filter**: texts from unknown numbers you've never replied to that look like spam (promos, polls, phishing) are hidden by default, with no banners or unread badges. Show them from the message list.
 - **Notifications**: phone notifications as cards in the app and as native macOS banners, grouped per conversation, with reply and actions.
 - **RCS** (optional): link Google Messages so RCS chats appear alongside SMS and MMS. See [RCS](#rcs-optional).
 - **Phone sections** in the sidebar:
