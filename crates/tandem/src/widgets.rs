@@ -42,6 +42,13 @@ pub enum Icon {
     Paperclip,
     Close,
     Music,
+    Folder,
+    Clipboard,
+    Terminal,
+    Pointer,
+    Copy,
+    PhoneMissed,
+    PhoneIncoming,
 }
 
 impl Icon {
@@ -81,6 +88,13 @@ impl Icon {
             Icon::Paperclip => "icons/paperclip.svg",
             Icon::Close => "icons/x.svg",
             Icon::Music => "icons/music.svg",
+            Icon::Folder => "icons/folder.svg",
+            Icon::Clipboard => "icons/clipboard.svg",
+            Icon::Terminal => "icons/terminal.svg",
+            Icon::Pointer => "icons/mouse-pointer.svg",
+            Icon::Copy => "icons/copy.svg",
+            Icon::PhoneMissed => "icons/phone-missed.svg",
+            Icon::PhoneIncoming => "icons/phone-incoming.svg",
         }
     }
 

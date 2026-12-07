@@ -143,6 +143,16 @@ pub fn set_clipboard_text(text: &str) {
     let _ = text;
 }
 
+/// Counter that changes whenever anything is copied; cheap to poll.
+pub fn clipboard_change_count() -> isize {
+    #[cfg(target_os = "macos")]
+    {
+        mac::pasteboard_change_count()
+    }
+    #[cfg(not(target_os = "macos"))]
+    0
+}
+
 /// Read the clipboard's text.
 pub fn clipboard_text() -> Option<String> {
     #[cfg(target_os = "macos")]

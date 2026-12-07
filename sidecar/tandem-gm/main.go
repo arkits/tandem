@@ -669,7 +669,7 @@ func main() {
 	if *verbose {
 		level = zerolog.DebugLevel
 	}
-	log := zerolog.New(zerolog.ConsoleWriter{Out: os.Stderr, TimeFormat: time.Stamp}).Level(level).With().Timestamp().Logger()
+	log := zerolog.New(zerolog.ConsoleWriter{Out: os.Stderr, TimeFormat: time.Stamp, NoColor: true}).Level(level).With().Timestamp().Logger()
 
 	var handle func(Command)
 	if *fake {
