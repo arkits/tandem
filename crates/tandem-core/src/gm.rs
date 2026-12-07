@@ -106,8 +106,20 @@ struct GmMessage {
     text: String,
     #[serde(default)]
     failed: bool,
+    /// Google Messages' MessageStatusType.
+    #[serde(default)]
+    status: i32,
     #[serde(default)]
     media: Vec<GmMedia>,
+}
+
+impl GmMessage {
+    /// System notices such as "Texting with … (SMS/MMS)" or "… joined". Google
+    /// Messages reports them as sent by the user, so keeping them would make
+    /// every thread look replied to (and show bubbles the user never sent).
+    fn is_tombstone(&self) -> bool {
+        (200..300).contains(&self.status)
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -622,6 +634,7 @@ impl Core {
             let mut gm = self.inner.gm.lock();
             let sms: Vec<SmsMessage> = msgs
                 .iter()
+                .filter(|m| !m.is_tombstone())
                 .map(|m| to_sms(m, gm.convs.get(&thread_of(&m.conv))))
                 .collect();
             // Keep the conversation preview in step with what we've seen.
@@ -852,6 +865,15 @@ mod tests {
         assert_eq!(m.kind, SMS_TYPE_FAILED);
         assert!(m.uid < 0);
         assert_eq!(m.addresses.len(), 2);
+
+        // TOMBSTONE_ONE_ON_ONE_SMS_CREATED: "Texting with … (SMS/MMS)".
+        let notice: GmMessage = serde_json::from_value(json!({
+            "id": "9", "conv": "102", "ts": 500, "from_me": true, "status": 206,
+            "text": "Texting with (415) 555-0102 (SMS/MMS)"
+        }))
+        .unwrap();
+        assert!(notice.is_tombstone());
+        assert!(!incoming.is_tombstone() && !outgoing.is_tombstone());
     }
 
     #[test]
