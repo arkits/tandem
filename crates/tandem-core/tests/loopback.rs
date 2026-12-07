@@ -116,9 +116,12 @@ async fn pair_and_sync() {
     mac.load_older(&phone_id, 5, 20);
     poll(|| mac.thread_len(&phone_id, 5) == 40).await;
 
-    // Notifications with icon payloads.
+    // Notifications with icon payloads. Payload transfers finish in any
+    // order, so wait for a specific repliable one rather than the first.
     let n = wait_for(&mrx, |e| match e {
-        Event::NotificationPosted { notification, .. } if notification.icon.is_some() => {
+        Event::NotificationPosted { notification, .. }
+            if notification.id == "n0" && notification.icon.is_some() =>
+        {
             Some(notification.clone())
         }
         _ => None,

@@ -23,12 +23,17 @@ fn main() -> anyhow::Result<()> {
     std::fs::create_dir_all(&data_dir)?;
 
     // Launched from Finder there's no terminal, so log to tandem.log instead.
-    let filter = tracing_subscriber::EnvFilter::try_from_env("TANDEM_LOG").unwrap_or_else(|_| "info,gpui=warn".into());
+    let filter = tracing_subscriber::EnvFilter::try_from_env("TANDEM_LOG")
+        .unwrap_or_else(|_| "info,gpui=warn".into());
     let log_file = (!std::io::IsTerminal::is_terminal(&std::io::stderr()))
         .then(|| std::fs::File::create(data_dir.join("tandem.log")).ok())
         .flatten();
     match log_file {
-        Some(f) => tracing_subscriber::fmt().with_env_filter(filter).with_ansi(false).with_writer(std::sync::Mutex::new(f)).init(),
+        Some(f) => tracing_subscriber::fmt()
+            .with_env_filter(filter)
+            .with_ansi(false)
+            .with_writer(std::sync::Mutex::new(f))
+            .init(),
         None => tracing_subscriber::fmt().with_env_filter(filter).init(),
     }
 

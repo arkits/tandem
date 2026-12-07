@@ -34,11 +34,26 @@ pub struct Browser {
 }
 
 const BROWSERS: &[Browser] = &[
-    Browser { app: "Google Chrome", bin: "Google Chrome.app/Contents/MacOS/Google Chrome" },
-    Browser { app: "Chromium", bin: "Chromium.app/Contents/MacOS/Chromium" },
-    Browser { app: "Brave", bin: "Brave Browser.app/Contents/MacOS/Brave Browser" },
-    Browser { app: "Microsoft Edge", bin: "Microsoft Edge.app/Contents/MacOS/Microsoft Edge" },
-    Browser { app: "Vivaldi", bin: "Vivaldi.app/Contents/MacOS/Vivaldi" },
+    Browser {
+        app: "Google Chrome",
+        bin: "Google Chrome.app/Contents/MacOS/Google Chrome",
+    },
+    Browser {
+        app: "Chromium",
+        bin: "Chromium.app/Contents/MacOS/Chromium",
+    },
+    Browser {
+        app: "Brave",
+        bin: "Brave Browser.app/Contents/MacOS/Brave Browser",
+    },
+    Browser {
+        app: "Microsoft Edge",
+        bin: "Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    },
+    Browser {
+        app: "Vivaldi",
+        bin: "Vivaldi.app/Contents/MacOS/Vivaldi",
+    },
 ];
 
 /// Give up if sign-in hasn't finished by then.
@@ -46,7 +61,10 @@ const TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 fn locate(b: &Browser) -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Applications").join(b.bin));
-    [Some(Path::new("/Applications").join(b.bin)), home].into_iter().flatten().find(|p| p.exists())
+    [Some(Path::new("/Applications").join(b.bin)), home]
+        .into_iter()
+        .flatten()
+        .find(|p| p.exists())
 }
 
 /// The first installed Chromium-based browser.
@@ -92,7 +110,8 @@ pub fn open() -> bool {
         let state = state.clone();
         let cancel = cancel.clone();
         move || {
-            let profile = std::env::temp_dir().join(format!("tandem-google-signin-{}", std::process::id()));
+            let profile =
+                std::env::temp_dir().join(format!("tandem-google-signin-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&profile);
             let result = std::fs::create_dir_all(&profile)
                 .map_err(|e| e.to_string())
@@ -115,7 +134,11 @@ pub fn open() -> bool {
 }
 
 pub fn is_open() -> bool {
-    CURRENT.lock().unwrap().as_ref().is_some_and(|s| matches!(*s.state.lock().unwrap(), State::Running))
+    CURRENT
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|s| matches!(*s.state.lock().unwrap(), State::Running))
 }
 
 pub fn poll() -> Poll {
@@ -147,7 +170,12 @@ pub fn close() {
 fn launch(bin: &Path, profile: &Path, extra: &[&str]) -> Result<Child, String> {
     Command::new(bin)
         .arg(format!("--user-data-dir={}", profile.display()))
-        .args(["--use-mock-keychain", "--no-first-run", "--no-default-browser-check", "--disable-sync"])
+        .args([
+            "--use-mock-keychain",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-sync",
+        ])
         .args(extra)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -158,7 +186,9 @@ fn launch(bin: &Path, profile: &Path, extra: &[&str]) -> Result<Child, String> {
 
 /// Ask the browser to quit (so it writes everything out), then make sure.
 fn quit(child: &mut Child) {
-    let _ = Command::new("/bin/kill").args(["-TERM", &child.id().to_string()]).status();
+    let _ = Command::new("/bin/kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status();
     let until = Instant::now() + Duration::from_secs(10);
     while Instant::now() < until {
         if !matches!(child.try_wait(), Ok(None)) {
@@ -170,7 +200,11 @@ fn quit(child: &mut Child) {
     let _ = child.wait();
 }
 
-fn sign_in(bin: &Path, profile: &Path, cancel: &AtomicBool) -> Result<HashMap<String, String>, String> {
+fn sign_in(
+    bin: &Path,
+    profile: &Path,
+    cancel: &AtomicBool,
+) -> Result<HashMap<String, String>, String> {
     // 1. A plain browser window for the user to sign in.
     let mut child = launch(bin, profile, &["--new-window", START_URL])?;
     let started = Instant::now();
@@ -193,11 +227,18 @@ fn sign_in(bin: &Path, profile: &Path, cancel: &AtomicBool) -> Result<HashMap<St
         }
     }
     quit(&mut child);
-    tracing::info!("google sign-in: cookies present after {:?}, reading them", started.elapsed());
+    tracing::info!(
+        "google sign-in: cookies present after {:?}, reading them",
+        started.elapsed()
+    );
 
     // 2. Reopen the profile headless with DevTools and read the cookies.
     let _ = std::fs::remove_file(profile.join("DevToolsActivePort"));
-    let mut child = launch(bin, profile, &["--headless=new", "--remote-debugging-port=0", "about:blank"])?;
+    let mut child = launch(
+        bin,
+        profile,
+        &["--headless=new", "--remote-debugging-port=0", "about:blank"],
+    )?;
     let result = read_cookies(profile, &mut child);
     let _ = child.kill();
     let _ = child.wait();
@@ -231,7 +272,13 @@ fn names_in(db: &Path) -> Option<Vec<(String, String, String)>> {
         .prepare("SELECT name, host_key FROM cookies WHERE host_key IN ('.google.com', 'messages.google.com')")
         .ok()?;
     let rows = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, String::new(), r.get::<_, String>(1)?)))
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                String::new(),
+                r.get::<_, String>(1)?,
+            ))
+        })
         .ok()?
         .collect::<rusqlite::Result<Vec<_>>>()
         .ok()?;
@@ -239,7 +286,8 @@ fn names_in(db: &Path) -> Option<Vec<(String, String, String)>> {
 }
 
 fn read_cookies(profile: &Path, child: &mut Child) -> Result<HashMap<String, String>, String> {
-    let failed = || "Couldn't read the Google sign-in back from the browser. Try again.".to_string();
+    let failed =
+        || "Couldn't read the Google sign-in back from the browser. Try again.".to_string();
     // The browser writes "<port>\n<browser ws path>" once DevTools is listening.
     let started = Instant::now();
     let (port, path) = loop {
@@ -272,7 +320,9 @@ fn read_cookies(profile: &Path, child: &mut Child) -> Result<HashMap<String, Str
 
 fn connect(port: &str, path: &str) -> Option<WebSocket<TcpStream>> {
     let stream = TcpStream::connect(("127.0.0.1", port.parse::<u16>().ok()?)).ok()?;
-    stream.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .ok()?;
     let (ws, _) = tungstenite::client(format!("ws://127.0.0.1:{port}{path}"), stream).ok()?;
     Some(ws)
 }
@@ -280,7 +330,10 @@ fn connect(port: &str, path: &str) -> Option<WebSocket<TcpStream>> {
 /// Send a DevTools command and wait for its result.
 fn call(ws: &mut WebSocket<TcpStream>, id: &mut u64, method: &str) -> Option<Value> {
     *id += 1;
-    ws.send(Message::text(json!({ "id": *id, "method": method }).to_string())).ok()?;
+    ws.send(Message::text(
+        json!({ "id": *id, "method": method }).to_string(),
+    ))
+    .ok()?;
     loop {
         let Message::Text(text) = ws.read().ok()? else {
             continue;
@@ -299,7 +352,10 @@ mod tests {
     #[test]
     fn poll_reports_progress_without_deadlocking() {
         let state = Arc::new(Mutex::new(State::Running));
-        *CURRENT.lock().unwrap() = Some(Session { state: state.clone(), cancel: Arc::new(AtomicBool::new(false)) });
+        *CURRENT.lock().unwrap() = Some(Session {
+            state: state.clone(),
+            cancel: Arc::new(AtomicBool::new(false)),
+        });
         assert!(matches!(poll(), Poll::Pending));
         assert!(matches!(poll(), Poll::Pending));
         assert!(is_open());
