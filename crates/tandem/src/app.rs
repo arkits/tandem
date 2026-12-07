@@ -23,12 +23,20 @@ use crate::settings::{self, CoreHandle, SettingsView};
 use crate::style::Style;
 use crate::widgets::{self, avatar, device_tile, icon, Icon};
 
+#[path = "sections.rs"]
+mod sections;
+use sections::{CallEntry, Clip};
+
 actions!(
     tandem,
     [
         ShowMessages,
         ShowNotifications,
-        ShowPhone,
+        ShowFiles,
+        ShowClipboard,
+        ShowMedia,
+        ShowCalls,
+        ShowRemote,
         NewMessage,
         ToggleStyle,
         OpenSettings,
@@ -41,7 +49,11 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("cmd-1", ShowMessages, None),
         KeyBinding::new("cmd-2", ShowNotifications, None),
-        KeyBinding::new("cmd-3", ShowPhone, None),
+        KeyBinding::new("cmd-3", ShowFiles, None),
+        KeyBinding::new("cmd-4", ShowClipboard, None),
+        KeyBinding::new("cmd-5", ShowMedia, None),
+        KeyBinding::new("cmd-6", ShowCalls, None),
+        KeyBinding::new("cmd-7", ShowRemote, None),
         KeyBinding::new("cmd-n", NewMessage, None),
         KeyBinding::new("cmd-shift-l", ToggleStyle, None),
         KeyBinding::new("cmd-,", OpenSettings, None),
@@ -53,7 +65,11 @@ pub fn bind_keys(cx: &mut App) {
     cx.on_action(|_: &ToggleStyle, cx| settings::update(cx, |s| s.style = s.style.next()));
     cx.on_action(|_: &ShowMessages, cx| open_section(Section::Messages, cx));
     cx.on_action(|_: &ShowNotifications, cx| open_section(Section::Notifications, cx));
-    cx.on_action(|_: &ShowPhone, cx| open_section(Section::Phone, cx));
+    cx.on_action(|_: &ShowFiles, cx| open_section(Section::Files, cx));
+    cx.on_action(|_: &ShowClipboard, cx| open_section(Section::Clipboard, cx));
+    cx.on_action(|_: &ShowMedia, cx| open_section(Section::Media, cx));
+    cx.on_action(|_: &ShowCalls, cx| open_section(Section::Calls, cx));
+    cx.on_action(|_: &ShowRemote, cx| open_section(Section::Remote, cx));
     cx.on_action(|_: &NewMessage, cx| {
         open_main(cx);
         with_main(cx, |app, window, cx| app.start_new_message(window, cx));
@@ -71,7 +87,11 @@ pub fn bind_keys(cx: &mut App) {
         Menu::new("View").items([
             MenuItem::action("Messages", ShowMessages),
             MenuItem::action("Notifications", ShowNotifications),
-            MenuItem::action("Phone", ShowPhone),
+            MenuItem::action("Files", ShowFiles),
+            MenuItem::action("Clipboard", ShowClipboard),
+            MenuItem::action("Media", ShowMedia),
+            MenuItem::action("Calls", ShowCalls),
+            MenuItem::action("Remote", ShowRemote),
             MenuItem::separator(),
             MenuItem::action("Switch Style", ToggleStyle),
         ]),
@@ -182,7 +202,11 @@ pub fn open_section(section: Section, cx: &mut App) {
 pub enum Section {
     Messages,
     Notifications,
-    Phone,
+    Files,
+    Clipboard,
+    Media,
+    Calls,
+    Remote,
 }
 
 /// Pre-computed row for the thread list.
@@ -238,6 +262,15 @@ pub struct TandemApp {
     /// Files staged in the composer, sent as MMS with the text.
     attachments: Vec<PathBuf>,
     was_ringing: bool,
+    /// Clipboard history (newest first) and what this Mac has copied now.
+    clips: Vec<Clip>,
+    mac_clip: Option<String>,
+    clip_count: isize,
+    call_log: Vec<CallEntry>,
+    /// When the Calls section was last shown (ms), for the missed-call badge.
+    calls_seen_at: i64,
+    cmd_name: Entity<InputState>,
+    cmd_line: Entity<InputState>,
     _subs: Vec<Subscription>,
 }
 
@@ -249,6 +282,10 @@ impl TandemApp {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         let recipient = cx.new(|cx| InputState::new(window, cx).placeholder("Phone number"));
         let reply = cx.new(|cx| InputState::new(window, cx).placeholder("Reply…"));
+        let cmd_name = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
+        let cmd_line = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Shell command, e.g. pmset displaysleepnow")
+        });
 
         let subs = vec![
             cx.subscribe_in(&hub, window, |this, _, e: &Event, window, cx| {
@@ -268,6 +305,11 @@ impl TandemApp {
             cx.subscribe_in(&reply, window, |this, _, ev: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { shift: false, .. } = ev {
                     this.send_reply(window, cx);
+                }
+            }),
+            cx.subscribe_in(&cmd_line, window, |this, _, ev: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    this.add_command(window, cx);
                 }
             }),
             cx.observe_window_appearance(window, |_, _, cx| settings::apply(cx)),
@@ -302,6 +344,7 @@ impl TandemApp {
                         }
                     }
                 }
+                this.poll_clipboard(cx);
                 if this.was_ringing != crate::platform::is_ringing() {
                     this.was_ringing = !this.was_ringing;
                     cx.notify();
@@ -359,6 +402,13 @@ impl TandemApp {
             players: vec![],
             attachments: vec![],
             was_ringing: false,
+            clips: vec![],
+            mac_clip: crate::desktop::clipboard_text().filter(|t| !t.trim().is_empty()),
+            clip_count: crate::desktop::clipboard_change_count(),
+            call_log: vec![],
+            calls_seen_at: 0,
+            cmd_name,
+            cmd_line,
             _subs: subs,
         };
         app.auto_select_device();
@@ -609,18 +659,23 @@ impl TandemApp {
                     self.toast(format!("Message not sent: {reason}"), cx);
                 }
             }
-            Event::Call { device_id, call } => match call.state {
-                CallState::Ringing | CallState::Talking => self.call = Some((device_id, call)),
-                CallState::Missed | CallState::Ended => {
-                    if call.state == CallState::Missed && self.device.as_deref() == Some(&device_id)
-                    {
-                        self.toast(format!("Missed call from {}", call.name), cx);
-                    }
-                    if self.call.as_ref().is_some_and(|(d, _)| *d == device_id) {
-                        self.call = None;
+            Event::Call { device_id, call } => {
+                self.log_call(&device_id, &call);
+                match call.state {
+                    CallState::Ringing | CallState::Talking => self.call = Some((device_id, call)),
+                    CallState::Missed | CallState::Ended => {
+                        if call.state == CallState::Missed
+                            && self.device.as_deref() == Some(&device_id)
+                        {
+                            self.toast(format!("Missed call from {}", call.name), cx);
+                        }
+                        if self.call.as_ref().is_some_and(|(d, _)| *d == device_id) {
+                            self.call = None;
+                        }
                     }
                 }
-            },
+            }
+            Event::ClipboardReceived { text, .. } => self.push_clip(text, true),
             Event::TransferChanged(t) => {
                 self.transfers = self.core.transfers();
                 if !t.incoming
@@ -642,7 +697,6 @@ impl TandemApp {
             | Event::GmChanged(_)
             | Event::Log(_)
             | Event::ShareReceived { .. }
-            | Event::ClipboardReceived { .. }
             | Event::SftpReady { .. }
             | Event::AttachmentReady { .. } => return,
         }
@@ -1191,6 +1245,7 @@ impl TandemApp {
                 t.state == TransferState::Running && Some(&t.device_id) == self.device.as_ref()
             })
             .count();
+        let missed = self.unseen_missed();
         let call = self
             .call
             .clone()
@@ -1376,7 +1431,7 @@ impl TandemApp {
                 .child(icon(i, px(17.), s.accent))
                 .child(div().flex_1().text_size(px(13.5)).child(label))
                 .when(count > 0, |d| {
-                    let primary = section == Section::Messages;
+                    let primary = matches!(section, Section::Messages | Section::Calls);
                     d.child(
                         div()
                             .px(px(7.))
@@ -1481,14 +1536,24 @@ impl TandemApp {
                 Section::Notifications,
                 cx,
             ))
-            .child(nav(
-                "nav-phone",
-                "Phone",
-                Icon::Phone,
-                active_transfers,
-                Section::Phone,
-                cx,
-            ))
+            .child(
+                div()
+                    .px(px(18.))
+                    .pt(px(18.))
+                    .pb(px(4.))
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(s.text_faint)
+                    .child("PHONE"),
+            )
+            .children(Section::FEATURES.iter().map(|&(section, label, i, id)| {
+                let count = match section {
+                    Section::Files => active_transfers,
+                    Section::Calls => missed,
+                    _ => 0,
+                };
+                nav(id, label, i, count, section, cx)
+            }))
             .when(!other_devices.is_empty(), |d| {
                 d.child(
                     div()
@@ -2427,382 +2492,6 @@ impl TandemApp {
             .into_any_element()
     }
 
-    fn render_phone(&mut self, s: &Style, cx: &mut Context<Self>) -> AnyElement {
-        let Some(d) = self.current().cloned() else {
-            return div().into_any_element();
-        };
-        let live = d.reachable;
-        let card = |id: &'static str, title: &'static str| {
-            div()
-                .id(id)
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .p(px(16.))
-                .rounded(px(14.))
-                .bg(s.control)
-                .border_1()
-                .border_color(s.hairline)
-                .child(
-                    div()
-                        .text_size(px(11.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(s.text_muted)
-                        .child(title),
-                )
-        };
-        let muted = |t: &str| {
-            div()
-                .text_size(px(12.5))
-                .text_color(s.text_muted)
-                .child(t.to_string())
-        };
-
-        // Media on the phone.
-        let media = d.sends("kdeconnect.mpris").then(|| {
-            let mut c = card("card-media", "NOW PLAYING ON YOUR PHONE");
-            if self.players.is_empty() {
-                c = c.child(muted("Nothing is playing."));
-            }
-            for (ix, p) in self.players.iter().take(3).enumerate() {
-                let art = p.art.as_ref().and_then(|b| crate::images::image(b, cx));
-                let sub = [p.artist.as_str(), p.name.as_str()]
-                    .iter()
-                    .filter(|x| !x.is_empty())
-                    .copied()
-                    .collect::<Vec<_>>()
-                    .join(" · ");
-                let ctl = |id: String, i: Icon, action: MediaAction, cx: &mut Context<Self>| {
-                    let (dev, player) = (d.id.clone(), p.name.clone());
-                    icon_button(SharedString::from(id), i, s).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            this.core.media_control(&dev, &player, action);
-                            this.players = this.core.media_players(&dev);
-                            cx.notify();
-                        },
-                    ))
-                };
-                c = c.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(12.))
-                        .child(match art {
-                            Some(a) => img(a)
-                                .size(px(48.))
-                                .rounded(px(8.))
-                                .object_fit(ObjectFit::Cover)
-                                .into_any_element(),
-                            None => div()
-                                .size(px(48.))
-                                .rounded(px(8.))
-                                .bg(s.hover)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(icon(Icon::Music, px(20.), s.text_muted))
-                                .into_any_element(),
-                        })
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .flex_1()
-                                .min_w_0()
-                                .child(
-                                    div()
-                                        .text_size(px(13.5))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .truncate()
-                                        .child(if p.title.is_empty() {
-                                            p.name.clone()
-                                        } else {
-                                            p.title.clone()
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(11.5))
-                                        .text_color(s.text_muted)
-                                        .truncate()
-                                        .child(sub),
-                                ),
-                        )
-                        .child(ctl(
-                            format!("prev-{ix}"),
-                            Icon::Previous,
-                            MediaAction::Previous,
-                            cx,
-                        ))
-                        .child(ctl(
-                            format!("pp-{ix}"),
-                            if p.playing { Icon::Pause } else { Icon::Play },
-                            MediaAction::PlayPause,
-                            cx,
-                        ))
-                        .child(ctl(format!("next-{ix}"), Icon::Next, MediaAction::Next, cx)),
-                );
-            }
-            c
-        });
-
-        // Files.
-        let transfers: Vec<Transfer> = self
-            .transfers
-            .iter()
-            .filter(|t| t.device_id == d.id)
-            .take(8)
-            .cloned()
-            .collect();
-        let accent = s.accent;
-        let mut files =
-            card("card-files", "FILES")
-                .child(
-                    div()
-                        .id("drop-zone")
-                        .p(px(18.))
-                        .rounded(px(10.))
-                        .border_1()
-                        .border_dashed()
-                        .border_color(s.hairline)
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap(px(6.))
-                        .drag_over::<ExternalPaths>(move |st, _, _, _| {
-                            st.border_color(accent).bg(accent.opacity(0.08))
-                        })
-                        .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-                            let files: Vec<PathBuf> = paths
-                                .paths()
-                                .iter()
-                                .filter(|p| p.is_file())
-                                .cloned()
-                                .collect();
-                            if files.is_empty() {
-                                this.toast("Folders can't be sent; drop files instead", cx);
-                            } else {
-                                this.send_files(files, cx);
-                            }
-                        }))
-                        .child(icon(Icon::Upload, px(22.), s.text_muted))
-                        .child(muted(&format!(
-                            "Drop files here to send them to {}",
-                            d.name
-                        ))),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(6.))
-                        .when(live && d.accepts("kdeconnect.share.request"), |r| {
-                            r.child(pill("send-files", "Send Files…", s, true).on_click(
-                                cx.listener(|this, _, _, cx| this.pick_files_to_send(cx)),
-                            ))
-                        })
-                        .when(live && d.sends("kdeconnect.sftp"), |r| {
-                            r.child(
-                                pill("browse", "Browse Phone", s, false)
-                                    .on_click(cx.listener(|this, _, _, cx| this.browse_phone(cx))),
-                            )
-                        })
-                        .child(pill("downloads", "Show Received Files", s, false).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                let dir = this.core.downloads_dir();
-                                cx.open_with_system(&dir);
-                            }),
-                        ))
-                        .when(
-                            transfers.iter().any(|t| t.state != TransferState::Running),
-                            |r| {
-                                r.child(pill("clear-transfers", "Clear", s, false).on_click(
-                                    cx.listener(|this, _, _, cx| {
-                                        this.core.clear_transfers();
-                                        this.transfers = this.core.transfers();
-                                        cx.notify();
-                                    }),
-                                ))
-                            },
-                        ),
-                );
-        for t in transfers {
-            let frac = if t.total == 0 {
-                1.0
-            } else {
-                (t.done as f32 / t.total as f32).clamp(0.0, 1.0)
-            };
-            let status = match &t.state {
-                TransferState::Running => {
-                    format!("{} of {}", human_size(t.done), human_size(t.total))
-                }
-                TransferState::Finished if t.incoming => "Received".into(),
-                TransferState::Finished => "Sent".into(),
-                TransferState::Failed(e) => e.clone(),
-            };
-            let failed = matches!(t.state, TransferState::Failed(_));
-            let path = t
-                .path
-                .clone()
-                .filter(|_| t.incoming && t.state == TransferState::Finished);
-            let h = s.hover;
-            files = files.child(
-                div()
-                    .id(SharedString::from(format!("transfer-{}", t.id)))
-                    .px(px(6.))
-                    .py(px(4.))
-                    .rounded(px(8.))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .when(path.is_some(), |r| {
-                        r.cursor_pointer().hover(move |r| r.bg(h))
-                    })
-                    .on_click(move |_, _, cx| {
-                        if let Some(p) = &path {
-                            cx.reveal_path(p);
-                        }
-                    })
-                    .child(icon(
-                        if t.incoming {
-                            Icon::Download
-                        } else {
-                            Icon::Upload
-                        },
-                        px(16.),
-                        s.text_muted,
-                    ))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(px(3.))
-                            .child(div().text_size(px(12.5)).truncate().child(t.name.clone()))
-                            .when(t.state == TransferState::Running, |c| {
-                                c.child(
-                                    div()
-                                        .h(px(4.))
-                                        .w_full()
-                                        .rounded_full()
-                                        .bg(s.hairline)
-                                        .child(
-                                            div()
-                                                .h_full()
-                                                .w(relative(frac))
-                                                .rounded_full()
-                                                .bg(s.accent),
-                                        ),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .text_size(px(10.5))
-                                    .text_color(if failed { s.danger } else { s.text_muted })
-                                    .truncate()
-                                    .child(status),
-                            ),
-                    ),
-            );
-        }
-
-        // Clipboard.
-        let sync_on = cx.global::<settings::Settings>().sync_clipboard;
-        let clipboard = card("card-clip", "CLIPBOARD")
-            .child(muted(if sync_on {
-                "Copying on either device updates the other. Android only shares its clipboard when you send it from the KDE Connect notification or tile."
-            } else {
-                "Clipboard sync is off. Turn it on in Settings → Features."
-            }))
-            .when(live && d.accepts("kdeconnect.clipboard"), |c| {
-                c.child(div().flex().child(pill("send-clip", "Send Clipboard to Phone", s, false).on_click(cx.listener(|this, _, _, cx| this.send_clipboard(cx)))))
-            });
-
-        // What the phone can do here.
-        let st = cx.global::<settings::Settings>().clone();
-        let needs_access = st.remote_input && !crate::desktop::input_permitted();
-        let commands = self.core.commands().len();
-        let this_mac = card("card-mac", "FROM YOUR PHONE")
-            .child(muted(&format!(
-                "Remote input {}. Music & volume control {}. {} command{} available to run.",
-                if st.remote_input { "is on" } else { "is off" },
-                if st.phone_controls_media {
-                    "is on"
-                } else {
-                    "is off"
-                },
-                commands,
-                if commands == 1 { "" } else { "s" }
-            )))
-            .when(needs_access, |c| {
-                c.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .flex_1()
-                                .text_size(px(12.))
-                                .text_color(s.danger)
-                                .child("Remote input needs Accessibility access for Tandem."),
-                        )
-                        .child(
-                            pill("grant-ax", "Grant Access…", s, false).on_click(|_, _, cx| {
-                                crate::desktop::request_input_permission();
-                                cx.refresh_windows();
-                            }),
-                        ),
-                )
-            })
-            .child(
-                div().flex().child(
-                    pill("open-features", "Settings…", s, false)
-                        .on_click(|_, _, cx| SettingsView::open(cx)),
-                ),
-            );
-
-        div()
-            .id("phone-scroll")
-            .size_full()
-            .overflow_y_scroll()
-            .child(
-                div()
-                    .id("phone-drag")
-                    .h(px(56.))
-                    .px(px(24.))
-                    .flex()
-                    .items_center()
-                    .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
-                    .child(
-                        div()
-                            .text_size(px(17.))
-                            .font_weight(FontWeight::BOLD)
-                            .child(d.name.clone()),
-                    ),
-            )
-            .child(
-                div()
-                    .px(px(24.))
-                    .pb(px(24.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(14.))
-                    .max_w(px(640.))
-                    .when(!live, |c| {
-                        c.child(muted(
-                            "Your phone is offline. These actions come back when it reconnects.",
-                        ))
-                    })
-                    .children(media)
-                    .child(files)
-                    .child(clipboard)
-                    .child(this_mac),
-            )
-            .into_any_element()
-    }
-
     fn render_unpaired(
         &mut self,
         d: &DeviceSnapshot,
@@ -2912,14 +2601,14 @@ impl Render for TandemApp {
                     )),
                 )
                 .into_any_element(),
-            Some(_) if self.section == Section::Phone => s
+            Some(_) if self.section.is_feature() => s
                 .panel(s.content)
                 .relative()
                 .flex_1()
                 .h_full()
                 .overflow_hidden()
                 .children(s.sheen())
-                .child(self.render_phone(&s, cx))
+                .child(self.render_feature(&s, cx))
                 .into_any_element(),
             Some(_) if self.section == Section::Notifications => s
                 .panel(s.content)

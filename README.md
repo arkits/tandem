@@ -60,21 +60,21 @@ This runs `tandem-gm` (`sidecar/tandem-gm`), a small Go helper built on libgm fr
 
 ### Phone features
 
-The **Phone** section (⌘3) and the menu bar extra cover the rest of KDE Connect:
+The sidebar's **Phone** group has a section for each feature: **Files** (⌘3), **Clipboard** (⌘4, with a history of copied text), **Media** (⌘5), **Calls** (⌘6, recent calls with a button to text the caller) and **Remote** (⌘7, touchpad, music control and run commands). The menu bar extra covers the common actions too:
 
-- **Files**: drop files on the Phone section (or use Send Files…) to send them; files, links and text shared from the phone are saved to Downloads, opened, or copied to the clipboard.
+- **Files**: drop files on the Files section (or use Send Files…) to send them; files, links and text shared from the phone are saved to Downloads, opened, or copied to the clipboard.
 - **Clipboard** sync in both directions (Android only shares its clipboard when you send it from KDE Connect's notification or tile).
 - **Calls**: banners for incoming and missed calls, and a button to mute the ringer.
 - **Media**: control what is playing on the phone. The phone can also control Music or Spotify and the volume on this Mac.
 - **Remote input**: use the phone as a touchpad and keyboard. macOS asks for Accessibility access the first time.
-- **Run command**: commands you add in Settings → Features can be run from the phone.
+- **Run command**: commands you add in the Remote section (or Settings → Features) can be run from the phone.
 - **Browse Phone** mounts the phone's storage with sshfs (macFUSE) when installed, otherwise opens it in an SFTP app such as Cyberduck.
 - **Find my Mac**: the phone can make this Mac ring.
 - **MMS**: click a picture to fetch the full-size file; the paperclip in the composer attaches images.
 
 Each piece can be switched off in Settings → Features. The CLI can drive them too: `send-file`, `share-url`, `clipboard`, `media`, `browse`.
 
-Keyboard shortcuts: ⌘1 Messages, ⌘2 Notifications, ⌘3 Phone, ⌘N new message, ⌘, Settings, ⌘⇧L switch style.
+Keyboard shortcuts: ⌘1 Messages, ⌘2 Notifications, ⌘3–⌘7 the Phone sections (Files, Clipboard, Media, Calls, Remote), ⌘N new message, ⌘, Settings, ⌘⇧L switch style.
 
 History and contacts are cached in SQLite (`~/Library/Application Support/dev.Tandem.Tandem/tandem.db`), so launches are instant and contacts sync incrementally.
 
