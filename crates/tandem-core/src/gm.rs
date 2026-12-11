@@ -242,6 +242,12 @@ impl Core {
             std::env::current_exe()
                 .ok()
                 .and_then(|e| e.parent().map(|p| p.join("tandem-gm"))),
+            // `cargo run` has no bundle to copy the helper into; use the one
+            // `make sidecar` builds in the source tree.
+            cfg!(debug_assertions).then(|| {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../sidecar/tandem-gm/tandem-gm")
+            }),
         ];
         candidates.into_iter().flatten().find(|p| p.is_file())
     }

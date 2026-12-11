@@ -422,6 +422,26 @@ pub fn open_phone_files(
     }
 }
 
+/// Set the Dock icon from the bundled artwork. A packaged .app gets it from
+/// Tandem.icns, but a bare binary (`cargo run`) has no bundle, so macOS would
+/// show a generic executable icon.
+pub fn set_app_icon() {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::AllocAnyThread;
+        use objc2_app_kit::{NSApplication, NSImage};
+        use objc2_foundation::{MainThreadMarker, NSData};
+        static ICON: &[u8] = include_bytes!("../../../packaging/macos/icon.png");
+        if let Some(mtm) = MainThreadMarker::new() {
+            let data = NSData::with_bytes(ICON);
+            if let Some(img) = NSImage::initWithData(NSImage::alloc(), &data) {
+                let app = NSApplication::sharedApplication(mtm);
+                unsafe { app.setApplicationIconImage(Some(&img)) };
+            }
+        }
+    }
+}
+
 /// Show or hide the Dock icon (regular vs accessory app).
 pub fn set_dock_visible(visible: bool) {
     #[cfg(target_os = "macos")]
@@ -440,6 +460,9 @@ pub fn set_dock_visible(visible: bool) {
     }
     #[cfg(not(target_os = "macos"))]
     let _ = visible;
+    if visible {
+        set_app_icon();
+    }
 }
 
 /// Backing scale factor of the main screen.
